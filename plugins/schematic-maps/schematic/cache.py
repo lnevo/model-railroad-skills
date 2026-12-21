@@ -148,10 +148,7 @@ def _layer_bytes(f):
 def key(inputs, data, preferences, hints):
     """A hex digest of everything sheet.build reads for these arguments but the title block's own fields, or None
     (and a warning) when a graph given as a dict is not plain JSON or the solve's modules cannot be followed."""
-    h = hashlib.sha256(VERSION)
-    h.update(sys.version.encode())                 # pickles are read back by the same Python only
-    if not _sources(h, ("sheet", "cache")):
-        return None
+    bodies = []                                    # read before modules(), which writes to the cache folder
     for graph, name in inputs:
         if isinstance(graph, dict):
             try:
@@ -161,7 +158,13 @@ def key(inputs, data, preferences, hints):
                 return None
         else:
             body = Path(graph).read_bytes()
-        h.update(str(name).encode() + b"\0" + body + b"\0")
+        bodies.append(str(name).encode() + b"\0" + body + b"\0")
+    h = hashlib.sha256(VERSION)
+    h.update(sys.version.encode())                 # pickles are read back by the same Python only
+    if not _sources(h, ("sheet", "cache")):
+        return None
+    for body in bodies:
+        h.update(body)
     for f in read_files(inputs, data):            # a missing file and an empty one are different keys
         h.update(str(f.relative_to(data) if f.is_relative_to(data) else f).encode() + b"\0")
         h.update(b"+" + _layer_bytes(f) + b"\0" if f.exists() else b"-\0")
