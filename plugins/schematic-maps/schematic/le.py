@@ -918,31 +918,54 @@ def grid_drawer(bands, names, cell, row, page, gap, labels_by_band, crossover_ru
 
     if clear is None or len(bands) < 2:
         return draw
-    return lambda extras: settle_gaps(lambda g: draw(extras, g), bands, gap, clear, band_bottoms)
+
+    def lows(extras, gaps, measure):
+        """measure(), kept in the cache by everything draw(extras, gaps) reads (band_bottoms is not among it)."""
+        args = dict(bands=untitled(bands), names=names, cell=cell, row=row, page=cache.untitled(page), extras=extras,
+                    gaps=gaps, labels_by_band=labels_by_band, crossover_run=crossover_run,
+                    tight_crossovers=tight_crossovers, split_crossovers=split_crossovers, mast_room=mast_room,
+                    name_room=name_room, crossover_pairs=crossover_pairs)
+        return cache.memo("le-lows", ("le",), args, measure)
+
+    return lambda extras: settle_gaps(lambda g: draw(extras, g), bands, gap, clear, band_bottoms,
+                                      lambda g, measure: lows(extras, g, measure))
 
 
 TITLE_ROUNDS = 4        # times the panel is drawn at most for the page's le_title_clear
 
 
-def title_gap(P, bi, clear, below=None):
-    """The gap below band bi of P that puts the next band's title `clear` px below the lowest thing drawn for band bi
-    (extent), or `below` px under the band's box (a caller's items under it) when lower; the title stands TITLE_GAP
-    less TITLE_DROP px above its band's box. Whole px, rounded up."""
-    low = extent(P, bi)[3] - P.band_boxes[bi][3]
+def title_gap(low, clear, below=None):
+    """The gap below a band whose drawing reaches `low` px under its box (band_lows) that puts the next band's title
+    `clear` px below it, or below a caller's items that reach `below` px under the box when lower; the title stands
+    TITLE_GAP less TITLE_DROP px above its band's box. Whole px, rounded up."""
     if below is not None:
         low = max(low, below)
     return math.ceil(max(0.0, low) + TITLE_GAP - TITLE_DROP + clear)
 
 
-def settle_gaps(draw, bands, gap, clear, bottoms):
+def band_lows(P, n):
+    """[px] the lowest thing drawn for each of the first `n` bands of P (extent) lies under its band's box."""
+    return [extent(P, bi)[3] - P.band_boxes[bi][3] for bi in range(n)]
+
+
+def settle_gaps(draw, bands, gap, clear, bottoms, kept=lambda gaps, measure: measure()):
     """draw(gaps) again until every gap is title_gap of the panel it gives (the first drawing at `gap`); P.gaps
-    holds them. Stops when they do not settle in TITLE_ROUNDS drawings."""
+    holds them. Stops when they do not settle in TITLE_ROUNDS drawings. `kept(gaps, measure)` gives band_lows of the
+    drawing at `gaps`: measure(), which draws it, or what it gave before for the same drawing. A drawing that only
+    gives the next gaps is then not made again: two panels alike but for `bottoms` share their first one."""
     gaps = band_gaps(gap, len(bands))
     tried = []
     for _ in range(TITLE_ROUNDS):
-        P = draw(gaps)
-        want = [title_gap(P, bi, clear, bottoms.get(band_key(bands[bi][0]))) for bi in range(len(bands) - 1)]
+        made = []
+
+        def measure(gaps=gaps, made=made):
+            made.append(draw(gaps))
+            return band_lows(made[0], len(bands) - 1)
+
+        want = [title_gap(low, clear, bottoms.get(band_key(bands[bi][0])))
+                for bi, low in enumerate(kept(gaps, measure))]
         if want == gaps:
+            P = made[0] if made else draw(gaps)
             P.gaps = gaps
             return P
         tried.append(gaps)

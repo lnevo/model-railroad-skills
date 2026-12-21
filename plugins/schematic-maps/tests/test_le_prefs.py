@@ -137,7 +137,7 @@ class TitleClear(unittest.TestCase):
         self.assertEqual(len(P.gaps), 1)
         title = [lb for lb in P.labels if lb.get("kind") == "title"][1]
         self.assertAlmostEqual(title["box"][1] - le.extent(P, 0)[3], 8, delta=1.0)
-        self.assertEqual(P.gaps, [le.title_gap(P, 0, 8)])
+        self.assertEqual(P.gaps, [le.title_gap(le.band_lows(P, 1)[0], 8)])
 
     def test_a_callers_items_under_a_band_push_the_next_down(self):
         P = le.panel(bands(), page=self.page(le_title_clear=8))

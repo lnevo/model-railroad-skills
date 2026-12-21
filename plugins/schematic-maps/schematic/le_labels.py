@@ -424,6 +424,13 @@ class Grid:
         for c in cells(box):
             self.cell[c].append(i)
 
+    def copy(self):
+        """A new Grid of the same boxes and things (which nothing changes), to add to apart from this one."""
+        out = Grid()
+        out.items = self.items[:]
+        out.cell.update((c, on[:]) for c, on in self.cell.items())
+        return out
+
     def without(self, things):
         """A new Grid of the same boxes less those whose thing is in `things` (this one is left as it is)."""
         out = Grid()
@@ -439,6 +446,47 @@ class Grid:
                 if i not in seen:
                     seen.add(i)
                     yield self.items[i]
+
+
+class Spots:
+    """An item's spots in order: iterating gives them as its maker does (from make(), afresh each time). open(i) is
+    the i-th of those the drawing leaves clean, as far as the checks before the placed boxes go (Layer.fixed_fault);
+    each spot is judged once, when a call first reaches it, so a maker that keeps its Spots (Layer.spots) spares every
+    later round the spots that no placing can make clean."""
+
+    def __init__(self, L, item, make):
+        self.L, self.item, self.make = L, item, make
+        self.source, self.seen, self.found = None, set(), []
+        self.first = None                   # the first spot, whole px
+        self.first_why = None               # why the drawing alone keeps the first spot from being clean, in full
+        self.why = defaultdict(int)         # why it keeps each spot from it, by kind
+
+    def __iter__(self):
+        return iter(self.make())
+
+    def open(self, i):
+        """(box, on, w, after, cells) of the i-th spot not ruled out by the drawing, or None past the last: `after`
+        as fixed_fault gives it, `cells` the Grid cells of the box grown by PAD."""
+        while len(self.found) <= i:
+            if self.source is None:
+                self.source = iter(self)
+            spot = next(self.source, None)
+            if spot is None:
+                return None
+            x, y, on = round(spot[0]), round(spot[1]), len(spot) > 2 and spot[2]
+            w = spot[3] if len(spot) > 3 else self.item["w"]
+            if (x, y, on, w) in self.seen:
+                continue
+            self.seen.add((x, y, on, w))
+            box = box_of(x, y, w, self.item["h"])
+            before, after = self.L.drawn_fault(box, self.item, on)
+            if self.first is None:
+                self.first, self.first_why = (x, y), before and before[1]
+            if before:
+                self.why[before[0]] += 1
+            else:
+                self.found.append((box, on, w, after, cells(box, PAD)))
+        return self.found[i]
 
 
 def label_box(lb):
@@ -494,7 +542,7 @@ class Layer:
         P = self.P
         self.notes = []                     # log lines of this round
         if self.kept is not None:
-            self.boxes = copy.deepcopy(self.kept)
+            self.boxes = self.kept.copy()
             return
         # (box, (what, kind, key)) of every label, icon and circle to clear; key is the placed item's (keyed), None
         # for what the drawing holds, so two items with one text (track names alike on a band) stay apart
@@ -534,16 +582,29 @@ class Layer:
         block's track, whose lines are then no obstacle (and it reads as that block's by standing on it). `past`:
         boxes (their (what, kind, key)) that are no obstacle (in_way). The checks against what the drawing holds
         (fixed_fault) are worked out once per box, item and `on`; the placed boxes are checked each time."""
+        before, after = self.drawn_fault(box, item, on)
+        return before or self.placed_fault(box, item, after, cells(box, PAD), past)
+
+    def drawn_fault(self, box, item, on):
+        """fixed_fault's verdict, worked out once per box, item and `on`."""
         k = (item["fixed"], box, on)
-        got = self.fixed.get(k, self)
-        if got is self:
+        got = self.fixed.get(k)
+        if got is None:
             got = self.fixed[k] = self.fixed_fault(box, item, on)
-        before, after = got
-        if before:
-            return before
-        for other, thing in self.boxes.near(box, PAD):
-            if thing not in past and boxes_overlap(box, other, PAD):
-                return f"over {thing[1]}", f"over {thing[0]}"
+        return got
+
+    def placed_fault(self, box, item, after, near, past=()):
+        """fault for a box the drawing leaves open: over a placed box, too near a station name, else `after`. `near`:
+        the Grid cells of the box grown by PAD. The same test and order as Grid.near and boxes_overlap, written out
+        here because it runs for every such spot in every round (a box met again in a second cell is still clear)."""
+        x0, y0, x1, y1 = box
+        right, low = x1 + PAD, y1 + PAD
+        cell, items = self.boxes.cell, self.boxes.items
+        for c in near:
+            for i in cell.get(c, ()):
+                (a0, b0, a1, b1), thing = items[i]
+                if x0 < a1 + PAD and a0 < right and y0 < b1 + PAD and b0 < low and thing not in past:
+                    return f"over {thing[1]}", f"over {thing[0]}"
         if item["kind"] == STATION_KIND:   # station_gap px from every other station name: the larger of the two
             own = item.get("gap", PAD)
             reach = max([own, *self.station_gaps.values()])
@@ -614,21 +675,19 @@ class Layer:
         """(box, None) of item's first clean spot, which it then holds; (None, why) when it has none. A spot is
         (x, y), (x, y, True) for a block contents icon on its own block's track, or (x, y, on, w) for one with the
         short reserve, w px wide (item["on_track"] and item["short"] say which was taken)."""
+        if not isinstance(spots, Spots):
+            spots = Spots(self, item, lambda given=spots: given)
         why = defaultdict(int)
-        first = first_why = None
-        seen = set()
-        for spot in spots:
-            x, y, on = round(spot[0]), round(spot[1]), len(spot) > 2 and spot[2]
-            w = spot[3] if len(spot) > 3 else item["w"]
-            if (x, y, on, w) in seen:
-                continue
-            seen.add((x, y, on, w))
-            box = box_of(x, y, w, item["h"])
-            if first is None:
-                first = (x, y)
-            f = self.fault(box, item, on)
+        first_why = None
+        for i in itertools.count():
+            spot = spots.open(i)
+            if spot is None:
+                break
+            box, on, w, after, near = spot
+            f = self.placed_fault(box, item, after, near)
             if f is None:
-                moved = math.dist(first, (x, y))
+                first_why = spots.first_why or first_why
+                moved = math.dist(spots.first, box[:2])
                 short = w != item["w"]
                 if short:
                     where = " on its own block's track" if on else ""
@@ -644,8 +703,18 @@ class Layer:
                 return box, None
             first_why = first_why or f[1]
             why[f[0]] += 1
+        for kind, n in spots.why.items():
+            why[kind] += n
         reasons = ", ".join(f"{n} {w}" for w, n in sorted(why.items(), key=lambda kv: (-kv[1], kv[0])))
-        return None, f"{item['what']}: no clean spot for it among {len(seen)} tried ({reasons or 'none to try'})"
+        return None, f"{item['what']}: no clean spot for it among {len(spots.seen)} tried ({reasons or 'none to try'})"
+
+    def spots(self, kept, key, item, make):
+        """The Spots of `item` (make() gives them), kept in `kept`, a maker's own dict, under `key`: what the maker's
+        spots depend on besides its item."""
+        got = kept.get(key)
+        if got is None:
+            got = kept[key] = Spots(self, item, make)
+        return got
 
     # ---- the items
     def item(self, kind, what, text, size, bold, w=None, owners=(), marks=(), block_owners=(), h=None):
@@ -878,7 +947,7 @@ def place(P, bands, opts, strict=True, extras=None, by_band=False):
         failed += g_failed
         skipped += g_skipped
         notes += L.notes
-        L.kept = copy.deepcopy(L.boxes)         # this band's labels stand for the next
+        L.kept = L.boxes.copy()                 # this band's labels stand for the next
     L.kept = None
     crowded = {("bci", b) for o in opts for b in o["crowded_block_contents"]}
     makers = dict(items)
@@ -1402,6 +1471,7 @@ def _track_name(L, bi, text, mine, cx=None):
     """make(state, short) for a track's name: beside its track (along), or, with `cx` (name_columns, name_steps),
     only centred on that x."""
     what = f"{L.bands[bi][0]}: track name {text}"
+    kept = {}
 
     def make(state, short=False):
         if short is True:
@@ -1411,8 +1481,8 @@ def _track_name(L, bi, text, mine, cx=None):
         def commit(box):
             state["name_side"].update({i: side(box, it["own_lines"]) for i in mine})
             return _label_dict(it, box, "name", bi)
-        spots = along(it["own_lines"], it["w"], it["h"], "above") if cx is None else \
-            column(it["own_lines"], it["w"], it["h"], cx)
+        spots = L.spots(kept, None, it, lambda: along(it["own_lines"], it["w"], it["h"], "above") if cx is None else
+                        column(it["own_lines"], it["w"], it["h"], cx))
         return it, spots, commit
     return make
 
@@ -1450,6 +1520,7 @@ def by_block(L, places, block, new_item, w, done):
     side its name did not take (below by default), then on its own block's track. new_item(**kw) makes the item,
     w is (full px, short px, ...) and done(box, it, kind) what is kept."""
     os_of, segs_of = places
+    kept = {}
     if os_of.get(block):
         on = os_of[block]
         marks = [(t["ident"], key) for t, key in on]
@@ -1474,7 +1545,8 @@ def by_block(L, places, block, new_item, w, done):
 
             def spots(width):
                 return (xy for region, up in rings for xy in around(region, width, it["h"], up))
-            return it, reserves(spots, w, short), lambda box: done(box, it, "os")
+            key = (bool(short), tuple(up for _region, up in rings))
+            return it, L.spots(kept, key, it, lambda: reserves(spots, w, short)), lambda box: done(box, it, "os")
         return make
     # a block drawn on two bands (a helix track joined as one block): only its own band's track (block_band), so the
     # item stands in that band and counts there (extent, le_title_clear)
@@ -1490,7 +1562,8 @@ def by_block(L, places, block, new_item, w, done):
 
         def spots(width):                       # beside the track, then on it
             return itertools.chain(along(lines, width, it["h"], first), on_track(lines, width, it["h"]))
-        return it, reserves(spots, w, short), lambda box: done(box, it, "track")
+        return it, L.spots(kept, (bool(short), first), it, lambda: reserves(spots, w, short)), \
+            lambda box: done(box, it, "track")
     return make
 
 
@@ -1545,14 +1618,16 @@ def _extras(L, places, extras):
                                  on_track=it["on_track"])
         maker = by_block(L, places, e["block"], new_item, (w, w), done)
         if "x" in e:                # the caller's x: only spots with the box's left edge there
-            maker = at_x(maker, e["x"], w, h)
+            maker = at_x(L, maker, e["x"], w, h)
         out.append((("extra", e["id"]), lambda state, short=False, maker=maker: None if short else maker(state)))
     return out
 
 
-def at_x(maker, x, w, h):
+def at_x(L, maker, x, w, h):
     """make(state) like `maker`'s, its spots only those with the box's left edge at `x`: beside its own track where
     a piece of it spans the box's middle (above, then below, GAPS px out), then on it."""
+    kept = {}
+
     def make(state):
         it, _spots, commit = maker(state)
         cx = x + w / 2
@@ -1568,7 +1643,7 @@ def at_x(maker, x, w, h):
                     yield x, y + g
             for y in ys:
                 yield x, y - h / 2, True
-        return it, spots(), commit
+        return it, L.spots(kept, None, it, spots), commit
     return make
 
 
@@ -1631,14 +1706,16 @@ def _stations(P, L, bi, title, bopts, size, gap):
         text = name.upper()
         mid = (min(xs) + max(xs)) / 2
         top = e["side"] == "top"
+        kept = {}
 
-        def make(state, short=False, text=text, mid=mid, top=top):
+        def make(state, short=False, text=text, mid=mid, top=top, kept=kept):
             if short is True:
                 return None
             it = L.item(STATION_KIND, f"{title}: station name {text}", text, size, True)
             it["gap"] = L.station_gaps[it["what"]] = gap
-            spots = ((mid - it["w"] / 2 + d, min(ys) - g - it["h"] if top else max(ys) + g)
-                     for g in STATION_GAPS for d in slide)
+            spots = L.spots(kept, None, it, lambda: (
+                (mid - it["w"] / 2 + d, min(ys) - g - it["h"] if top else max(ys) + g)
+                for g in STATION_GAPS for d in slide))
             return it, spots, lambda box: _station_dict(it, box, bi, gap)
         out.append((("station", bi, name), make))
     return out
