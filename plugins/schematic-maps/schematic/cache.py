@@ -12,7 +12,9 @@ other change is a new key, so a stale sheet is never returned. Each call gets it
 changes the bands cannot change what the next caller gets. The newest KEEP entries are kept.
 
 memo() keeps any other result the same way, keyed on its own name, the source of the modules it runs and its
-arguments as plain data (digest): le.panel keeps whole panels and the grid its window fit settled on.
+arguments as plain data (digest): le.panel keeps whole panels, the grid its window fit settled on and how low each
+band of a panel drawn at given gaps reaches. Which modules a solve or a panel runs is kept too (modules), keyed on the
+source of the whole package, so only the first process after a code change parses it.
 
 The key cannot see module values changed while the program runs (a test that patches sheet.ROOM_ROUNDS, say):
 such a build must run with the cache off. The entries are pickles, read back as code would be: point
@@ -38,7 +40,7 @@ from . import layers
 from .layers import LAYER_KINDS
 
 ENV = "SCHEMATIC_CACHE"
-KEEP = 48              # solved sheets and Layout Editor panels together
+KEEP = 64              # every kind of entry together: solved sheets, Layout Editor panels and the small ones beside them
 STALE_TMP = 3600       # seconds: a half-written entry this old was left by a writer that was killed
 VERSION = b"sheet-cache 3"
 TITLE_FIELDS = ("date", "revision", "sheet")    # preferences that only fill the title block (draw.title_fields)
@@ -76,8 +78,25 @@ class Unfollowed(Exception):
 def modules(*roots):
     """Sorted paths of the package modules `roots` (names such as "sheet") run: each root and every module of this
     package it imports, at the top of a file or inside a function, followed through the modules it reaches. Worked
-    out once per process: the source does not change while it runs. Raises Unfollowed for an import of the package
-    it cannot follow (a parent-relative or absolute one) and SchematicError for a root that is no module."""
+    out once per process: the source does not change while it runs; and with SCHEMATIC_CACHE set, once per source of
+    the package (every module's name and bytes). Raises Unfollowed for an import of the package it cannot follow (a
+    parent-relative or absolute one) and SchematicError for a root that is no module."""
+    where = folder()
+    if where is None:
+        return tuple(PACKAGE / f"{n}.py" for n in _reached(roots))
+    h = hashlib.sha256(VERSION + b"\0modules\0" + sys.version.encode() + repr(roots).encode())
+    for f in sorted(PACKAGE.glob("*.py")):
+        h.update(f.name.encode() + b"\0" + hashlib.sha256(f.read_bytes()).digest())
+    k = h.hexdigest()
+    names = load(where, k)
+    if names is None:
+        names = _reached(roots)
+        store(where, k, names)
+    return tuple(PACKAGE / f"{n}.py" for n in names)
+
+
+def _reached(roots):
+    """The sorted names of the modules `roots` run (modules), read from their source."""
     todo, seen = list(roots), set()
     while todo:
         name = todo.pop()
@@ -97,7 +116,7 @@ def modules(*roots):
                     isinstance(node, (ast.Import, ast.ImportFrom)) and \
                     any((getattr(node, "module", None) or a.name).split(".")[0] == PACKAGE.name for a in node.names):
                 raise Unfollowed(f"{path.name} imports this package in a way the key cannot follow")
-    return tuple(sorted(PACKAGE / f"{n}.py" for n in seen))
+    return sorted(seen)
 
 
 def _sources(h, roots):

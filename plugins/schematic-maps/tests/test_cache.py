@@ -114,12 +114,12 @@ class SheetCache(unittest.TestCase):
 
     def test_an_unreadable_entry_is_dropped_and_solved_again(self):
         self.build()
-        (entry,) = self.where.glob("*.pickle")
+        entry = self.where / f"{cache.key(self.inputs, self.data, True, False)}.pickle"
         entry.write_bytes(b"not a pickle")
         with mock.patch("sys.stderr") as err:
             self.assertEqual(self.solves(), 1)
         self.assertIn("dropping unreadable", "".join(c.args[0] for c in err.write.call_args_list))
-        self.assertEqual(len(list(self.where.glob("*.pickle"))), 1)
+        self.assertNotEqual(entry.read_bytes(), b"not a pickle")
 
     def test_only_the_newest_entries_are_kept(self):
         self.where.mkdir()
@@ -214,6 +214,29 @@ class SheetCache(unittest.TestCase):
             finally:
                 cache.modules.cache_clear()
 
+    def test_the_modules_are_parsed_once_per_source(self):
+        """With the cache on, a later process reads which modules the key covers; a changed file is parsed again."""
+        pkg = self.tmp / "pkg"
+        pkg.mkdir()
+        (pkg / "a.py").write_text("from . import b\n")
+        (pkg / "b.py").write_text("")
+        (pkg / "c.py").write_text("")
+
+        def modules():                              # as a new process asks
+            cache.modules.cache_clear()
+            with mock.patch.object(cache, "_reached", wraps=cache._reached) as spy:
+                return [f.name for f in cache.modules("a")], spy.call_count
+
+        try:
+            with mock.patch.object(cache, "PACKAGE", pkg), \
+                    mock.patch.dict(os.environ, {cache.ENV: str(self.where)}):
+                self.assertEqual(modules(), (["a.py", "b.py"], 1))
+                self.assertEqual(modules(), (["a.py", "b.py"], 0))
+                (pkg / "b.py").write_text("from . import c\n")
+                self.assertEqual(modules(), (["a.py", "b.py", "c.py"], 1))
+        finally:
+            cache.modules.cache_clear()
+
     def test_an_unknown_module_is_a_clear_error(self):
         with self.assertRaises(SchematicError) as e:
             cache.modules("no_such_module")
@@ -294,6 +317,23 @@ class PanelCache(unittest.TestCase):
         with self.assertRaises(SchematicError) as e:
             le.panel(self.bands, None, fit=self.fit, labels_by_band=True)
         self.assertIn("clear the cache folder", str(e.exception))
+
+    def test_panels_alike_but_for_band_bottoms_share_the_drawing_that_measures_the_gaps(self):
+        page = dict(self.bands[-1][2], le_title_clear=8)
+
+        def draws(**kw):
+            with mock.patch.object(le, "draw_panel", wraps=le.draw_panel) as spy:
+                return le.panel(self.bands, page=page, **kw), spy.call_count
+
+        first, n = draws()
+        self.assertEqual(n, 2)
+        bottoms = {self.bands[0][0].split()[0]: le.band_lows(first, 1)[0] + 30}
+        second, n = draws(band_bottoms=bottoms)
+        self.assertEqual(n, 1)
+        with mock.patch.dict(os.environ, {cache.ENV: ""}):
+            alone, n = draws(band_bottoms=bottoms)
+        self.assertEqual(n, 2)
+        self.assertEqual((xml(second), second.gaps, second.log), (xml(alone), alone.gaps, alone.log))
 
     def test_every_call_gets_its_own_copy(self):
         a = le.panel(self.bands, None)
