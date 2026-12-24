@@ -1,6 +1,6 @@
 # Model railroad skills
 
-Agent skills and read-only live tools for model railroad software: JMRI, stock JMRI MQTT, CATS and STS. Three separate plugins add Operations Pro management, car cards from photos and schematic maps of a layout's track.
+Agent skills and read-only live tools for model railroad software: JMRI, stock JMRI MQTT, CATS and STS. Four separate plugins add Operations Pro management, car cards from photos, schematic maps and experimental AnyRail editing.
 
 ## Install
 
@@ -75,6 +75,14 @@ claude plugin install car-cards@model-railroad-skills
 
 ```
 claude plugin install schematic-maps@model-railroad-skills
+```
+
+## AnyRail editor (experimental)
+
+[`anyrail-editor`](plugins/anyrail-editor/README.md) lists native AnyRail layers and renames one in a new copy. Its track-writing experiments require exact reference files.
+
+```
+claude plugin install anyrail-editor@model-railroad-skills
 ```
 
 ## Live tools
