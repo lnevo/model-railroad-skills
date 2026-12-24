@@ -45,3 +45,11 @@ to about 5.096 inches. The two adjacent pieces climb and descend at 2.50%.
 The single-turnout case raises the free end by about 0.900 inch. Both test layouts were
 checked in AnyRail. The sharp crest tests shared endpoint heights only. It does not
 implement vertical easing or set a production layout profile.
+
+## Visibility presets and native scenery
+
+Run `python3 editor.py visible layout.any > original.json` to save visible names.
+Edit a copy of that JSON list. Apply with `python3 editor.py view layout.any chosen.json review.any`.
+The command hides all unlisted layers. Unknown, duplicate and empty selections fail.
+See [editing notes](EDITING.md) for
+the scenery record builder, archive checks and desktop validation procedure.

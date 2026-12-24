@@ -40,3 +40,25 @@ class Layers(unittest.TestCase):
                                      "Yard", "Main", path], capture_output=True)
             self.assertNotEqual(result.returncode, 0)
             self.assertEqual(path.read_bytes(), sample())
+
+
+class Visibility(unittest.TestCase):
+    def test_exact_diff_and_roundtrip(self):
+        source = sample()
+        offsets = {h for _, _, h in editor.layers(source)}
+        revised = editor.view(source, ["Yard"])
+        self.assertEqual(editor.visibility(revised), {"Yard": True, "Spurs": False})
+        self.assertEqual({i for i, (a, b) in enumerate(zip(source, revised)) if a != b}, offsets)
+        self.assertEqual(editor.view(revised, ["Spurs"]), source)
+
+    def test_bad_input(self):
+        for names in ([], ["Yard", "Yard"], ["yard"], ["Other"], "Yard", [1]):
+            with self.assertRaises(editor.PlanError):
+                editor.view(sample(), names)
+        data = bytearray(sample())
+        data[editor.layers(data)[0][2]] = 2
+        with self.assertRaises(editor.PlanError):
+            editor.view(data, ["Spurs"])
+        with self.assertRaises(editor.PlanError):
+            editor.visibility(sample().replace(
+                struct.pack("<Q", 5) + b"Spurs", struct.pack("<Q", 4) + b"yard"))

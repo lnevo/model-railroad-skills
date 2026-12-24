@@ -1,5 +1,6 @@
 """Experimental native layer tools for the observed AnyRail archive variant."""
 import argparse
+import json
 from pathlib import Path
 import re
 import struct
@@ -61,6 +62,31 @@ def rename(data, old, new):
     return updated
 
 
+def visibility(data):
+    rows = layers(data)
+    if any(data[h] not in (0, 1) for _, _, h in rows):
+        raise PlanError("Unexpected visibility flag")
+    if len({name.casefold() for name, _, _ in rows}) != len(rows):
+        raise PlanError("Ambiguous layer names")
+    return {name: bool(data[h]) for name, _, h in rows}
+
+
+def view(data, names):
+    """Apply a complete visible-layer list, preserving every other byte."""
+    current = visibility(data)
+    if not isinstance(names, list) or not names or not all(isinstance(n, str) for n in names):
+        raise PlanError("Expected a nonempty JSON list of layer names")
+    keep = set(names)
+    if len(keep) != len(names) or keep - current.keys():
+        raise PlanError(f"Duplicate or unknown layers: {sorted(keep - current.keys())}")
+    out = bytearray(data)
+    for name, _, h in layers(data):
+        out[h] = int(name in keep)
+    if visibility(out) != {name: name in keep for name in current}:
+        raise PlanError("Visibility verification failed")
+    return bytes(out)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
@@ -70,16 +96,29 @@ def main():
     cmd.add_argument("old")
     cmd.add_argument("new")
     cmd.add_argument("output", type=Path)
+    snapshot = sub.add_parser("visible")
+    snapshot.add_argument("source", type=Path)
+    preset = sub.add_parser("view")
+    preset.add_argument("source", type=Path)
+    preset.add_argument("preset", type=Path)
+    preset.add_argument("output", type=Path)
     args = parser.parse_args()
     try:
         data = args.source.read_bytes()
+        if args.action == "visible":
+            print(json.dumps([n for n, on in visibility(data).items() if on], indent=2))
+            return
+        if args.action == "view":
+            data = view(data, json.loads(args.preset.read_text(encoding="utf-8")))
         if args.action == "rename":
             data = rename(data, args.old, args.new)
+        if args.action in ("view", "rename"):
             with args.output.open("xb") as out:
                 out.write(data)
-        for name, _, _ in layers(data):
-            print(name)
-    except (OSError, PlanError, UnicodeError, OverflowError) as exc:
+        for name, _, h in layers(data):
+            if args.action != "view" or data[h]:
+                print(name)
+    except (json.JSONDecodeError, OSError, PlanError, UnicodeError, OverflowError) as exc:
         parser.error(str(exc))
 
 
