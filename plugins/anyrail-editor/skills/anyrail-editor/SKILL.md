@@ -10,3 +10,5 @@ Report any format error and stop the edit. Never bypass a format check.
 Review the output layer list and have the owner open the copy in AnyRail before adopting it.
 For connectivity and grade analysis use schematic-maps. Read README.md before replaying
 a track experiment. Only replay on the matching fixtures, never on a production plan.
+
+For the two validated grade trials, run `python3 recipes/grades.py INPUT.any OUTPUT.any` on the exact turnout or ladder fixture described in README.md. General grade editing is unsupported.

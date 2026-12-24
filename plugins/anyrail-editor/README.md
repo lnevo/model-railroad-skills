@@ -31,7 +31,17 @@ with assertions enabled. Never change the digest to accept another file.
 | insert_6r.py | Same pair | Insert a second right-hand number 6 |
 | ladder_5.py | Same pair | Build five parallel tracks on 2.25 inch centers |
 | threeway_layers.py | threeway_3.any as argument | Reassign a three-way assembly and create five industry layers |
+| grades.py | tunrout_1.any or Five_Track_Test.any, then a new output path | 2.50% climb or a shared summit on a 4.25 inch deck |
 
 The recipes encode observed record layouts, connection references, and part-specific geometry.
 They do not implement general component insertion, deletion, or conversion of drawings.
 The synthetic unit tests cover the layer commands. Reference replays require local files.
+
+### Grade validation
+
+Run `python3 recipes/grades.py Five_Track_Test.any summit.any` after generating the ladder.
+Only UUID text is normalized for input matching. Both records at the summit are raised
+to about 5.096 inches. The two adjacent pieces climb and descend at 2.50%.
+The single-turnout case raises the free end by about 0.900 inch. Both test layouts were
+checked in AnyRail. The sharp crest tests shared endpoint heights only. It does not
+implement vertical easing or set a production layout profile.
