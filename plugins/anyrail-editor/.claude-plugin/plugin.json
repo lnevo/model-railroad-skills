@@ -1,0 +1,8 @@
+{
+  "name": "anyrail-editor",
+  "version": "0.1.0",
+  "description": "Inspect AnyRail layers, rename a layer in a new copy and replay reference track edits.",
+  "author": {"name": "lnevo"},
+  "repository": "https://github.com/lnevo/model-railroad-skills",
+  "license": "MIT"
+}
