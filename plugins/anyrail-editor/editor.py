@@ -51,9 +51,9 @@ def rename(data, old, new):
         raise PlanError(f"Expected exactly one layer named {old!r}")
     if not new.strip() or not new.isascii() or not new.isprintable() or len(new) > 255:
         raise PlanError("Use 1 to 255 printable ASCII characters")
-    if new.casefold() in {n.casefold() for n in names}:
-        raise PlanError(f"Layer already exists: {new!r}")
     index = names.index(old)
+    if new == old or new.casefold() in {n.casefold() for i, n in enumerate(names) if i != index}:
+        raise PlanError(f"Layer already exists: {new!r}")
     _, off, end = rows[index]
     updated = data[:off] + struct.pack("<Q", len(new)) + new.encode("ascii") + data[end:]
     names[index] = new
@@ -87,6 +87,14 @@ def view(data, names):
     return bytes(out)
 
 
+def saved_names(raw):
+    """Decode a saved layer list: UTF-8 with or without a BOM, or UTF-16 with one."""
+    for bom, codec in ((b"\xef\xbb\xbf", "utf-8-sig"), (b"\xff\xfe", "utf-16"), (b"\xfe\xff", "utf-16")):
+        if raw.startswith(bom):
+            return json.loads(raw.decode(codec))
+    return json.loads(raw.decode("utf-8"))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
@@ -109,7 +117,7 @@ def main():
             print(json.dumps([n for n, on in visibility(data).items() if on], indent=2))
             return
         if args.action == "view":
-            data = view(data, json.loads(args.preset.read_text(encoding="utf-8")))
+            data = view(data, saved_names(args.preset.read_bytes()))
         if args.action == "rename":
             data = rename(data, args.old, args.new)
         if args.action in ("view", "rename"):

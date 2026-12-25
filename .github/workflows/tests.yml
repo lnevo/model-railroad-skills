@@ -46,6 +46,9 @@ jobs:
           - suite: operations-pro
             dir: plugins/operations-pro
             run: python tests/run.py fast
+          - suite: anyrail-editor
+            dir: plugins/anyrail-editor
+            run: python -m unittest discover -s tests
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
