@@ -180,8 +180,13 @@ class Stops(unittest.TestCase):
         for bad in ([["20", 1]], "20", 1, True):
             self.stops(branches(), {"row_offset": bad}, "row_offset must be an object")
 
+    def test_an_object_value_without_both_keys_names_them(self):
+        for bad in ({"rows": 1}, {"rows": 1, "form": "10"}, {"from": "10"}, {}):
+            self.stops(branches(), {"row_offset": {"20": bad}},
+                       r'switch 20: an object value holds "rows" and "from", both, as \{"rows": 1, "from": "14"\}')
+
     def test_a_value_that_is_not_a_whole_number(self):
-        for bad in (1.5, "1", True, None, [1], {"rows": 1}):
+        for bad in (1.5, "1", True, None, [1]):
             self.stops(branches(), {"row_offset": {"20": bad}}, r"row_offset for switch 20: rows must be a whole number")
 
     def test_zero_a_negative_and_a_too_big_value(self):
@@ -208,7 +213,7 @@ class Stops(unittest.TestCase):
         self.stops(loop(), {"row_offset": {"20": 1}}, r"switch 20: what hangs off it joins back to the track its slope leaves")
 
     def test_a_from_that_is_misshapen_or_no_switch_of_the_input(self):
-        self.stops(branches(), {"row_offset": {"20": {"rows": 1, "from": "10", "x": 2}}}, r'switch 20: an object value holds "rows" and "from" only')
+        self.stops(branches(), {"row_offset": {"20": {"rows": 1, "from": "10", "x": 2}}}, r'switch 20: an object value holds "rows" and "from", both')
         self.stops(branches(), {"row_offset": {"20": {"rows": 1, "from": ""}}}, r'switch 20: "from" must be a switch label')
         self.stops(branches(), {"row_offset": {"20": {"rows": 1.5, "from": "10"}}}, r"switch 20: rows must be a whole number")
         self.stops(branches(), {"row_offset": {"20": {"rows": 1, "from": "99"}}}, r'fx: row_offset for switch 20 names switch 99 in "from", which this input does not have')

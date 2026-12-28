@@ -47,9 +47,9 @@ def read(opts):
         if not isinstance(label, str) or not label.strip():
             raise RowOffsetError(f"row_offset: a switch label must be a non-empty string, not {label!r}")
         frm = None
-        if isinstance(rows, dict) and "from" in rows:
+        if isinstance(rows, dict):
             if set(rows) != {"rows", "from"}:
-                raise RowOffsetError(f"row_offset for switch {label}: an object value holds \"rows\" and \"from\" only, "
+                raise RowOffsetError(f"row_offset for switch {label}: an object value holds \"rows\" and \"from\", both, "
                                      f"as {{\"rows\": 1, \"from\": \"14\"}}, not {sorted(map(str, rows))}")
             frm, rows = rows["from"], rows["rows"]
             if not isinstance(frm, str) or not frm.strip():
