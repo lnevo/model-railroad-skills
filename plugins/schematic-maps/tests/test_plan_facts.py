@@ -85,6 +85,18 @@ class Places(Stops):
         self.assertEqual(relabel(g, dict(place, z=15))["nodes"]["U1"]["label"], "21")
         self.stops(lambda: relabel(g, dict(place, z=40)), "height 40 cm", "no junction")
 
+    def test_the_height_tolerance_is_its_own(self):
+        g, place = copy.deepcopy(helpers.graph()), {"cm": [100, 300], "label": "21", "z": 15, "within": 15}
+        self.stops(lambda: relabel(g, place), "within 15 cm and 0.5 cm in height", "T10", "height 0 cm")
+        g["nodes"]["U1"]["xy"] = list(g["nodes"]["S1"]["xy"])
+        self.assertEqual(relabel(g, place)["nodes"]["U1"]["label"], "21")
+        self.assertEqual(relabel(g, dict(place, z=15.5))["nodes"]["U1"]["label"], "21")
+        self.stops(lambda: relabel(g, dict(place, z=15.6)), "no junction")
+
+    def test_a_map_entry_and_a_place_on_one_switch_stop(self):
+        self.stops(lambda: relabel(helpers.graph(), {"cm": [100, 300], "label": "1"}, map={"T10": "5"}),
+                   "relabel to 1", "from T10 to 5")
+
     def test_one_junction_twice_stops(self):
         self.stops(lambda: relabel(helpers.graph(), {"cm": [100, 300], "label": "1"}, {"cm": [101, 300], "label": "9"}),
                    "relabel to 1", "relabel to 9", "T10")
@@ -124,6 +136,7 @@ class Places(Stops):
                 self.stops(lambda: relabel(g, dict(ok, **bad)), "relabel to 1", text)
         self.stops(lambda: relabel(g, {"cm": [100, 300], "label": 1}), '"label" in quotes')
         self.stops(lambda: relabel(g), "places must be a list")
+        self.stops(lambda: relabel(g, ok, map=None), "map must be an object", "None")
         self.stops(lambda: relabel(g, ok, px_per_cm=-1), "px_per_cm")
         self.stops(lambda: relabel(g, ok, tolerance=4), "unknown key tolerance")
         self.stops(lambda: edits.apply_edits(copy.deepcopy(g), [{"op": "relabel"}]), "a map", "places")
@@ -191,7 +204,7 @@ class Heights(Stops):
 
     def test_bad_input_names_the_band(self):
         g = tower(0, 10)
-        for low, text in (([], "heights must be"), (5, "heights must be"), (["0"], "'0'"), ([[4, 1]], "[4, 1]"), ([True], "True")):
+        for low, text in (([], "heights must be"), (5, "heights must be"), (["0"], "'0'"), ([[4, 1]], "[4, 1]"), ([True], "True"), ([10 ** 400], "a height is a number"), ([float("inf")], "inf")):
             with self.subTest(low=low):
                 self.stops(lambda: bands(g, heights(low, [10])), "band Low", text)
         self.stops(lambda: bands(g, heights([0], [10], within=-1)), "within")
@@ -202,8 +215,34 @@ class Heights(Stops):
 
     def test_below_says_which_switch_is_above_every_band(self):
         g = tower(0, 10)
-        self.stops(lambda: bands(g, {"bands": [{"name": "Low", "below": 5}]}), "switch 2 at 10 cm", "5 cm")
-        self.stops(lambda: bands(g, {"bands": [{"name": "Low"}]}), "band Low has neither")
+        self.stops(lambda: bands(g, {"bands": [{"name": "Low", "below": 5}]}), "switch 2 at 10 cm", "not below any band")
+        self.stops(lambda: bands(g, {"bands": [{"name": "Low"}]}), "band Low needs `below`", "switch 1 at 0 cm")
+        self.stops(lambda: bands(g, {"bands": [{"name": "Low", "below": "5"}]}), "band Low needs `below`", "'5'")
+
+    def test_below_files_draw_as_they_did(self):
+        """A band no switch comes to may lack its `below`, and `heights` beside `below` on every band is a note."""
+        low, high = {"name": "Low", "below": 5, "level": 1}, {"name": "High", "below": 99}
+        self.assertEqual(bands(tower(0, 3), {"bands": [low, {"name": "High"}]}), [("Low", ["1", "2"])])
+        self.assertEqual(bands(tower(0, 10), {"bands": [dict(low, heights="0 to 5"), high], "note": 1}),
+                         [("Low", ["1"]), ("High", ["2"])])
+
+    def test_a_heights_band_keeps_its_level_key(self):
+        spec = {"bands": [{"name": "Low", "heights": [0], "level": 1}, {"name": "High", "heights": [10], "level": 2}]}
+        self.assertEqual(bands(tower(0, 10), spec), [("Low", ["1"]), ("High", ["2"])])
+
+    def test_bad_levels_are_named_in_both_ways(self):
+        g = tower(0, 10)
+        for spec in (heights([0], [10]), {"bands": [{"name": "Low", "below": 5}, {"name": "High", "below": 99}]}):
+            for more, texts in (({"assign": {"2": "10"}}, ("switch 2", "'10'")), ({"assign": None}, ("assign must be",)),
+                                ({"treat": [[1, 2]]}, ("treat row", "[1, 2]")), ({"treat": 3}, ("treat must be",)),
+                                ({"treat": [["1", 2, 3]]}, ("treat row",)), ({"bands": ["Low"]}, ("a band needs a name", "'Low'")),
+                                ({"bands": {"Low": 5}}, ("bands must be a list",))):
+                with self.subTest(more=more, spec=spec):
+                    self.stops(lambda: bands(g, dict(spec, **more)), *texts)
+
+    def test_more_cuts_than_letters(self):
+        self.assertEqual(len(bands(tower(*[0, 10] * 12, 0), heights([0], [10]))), 25)
+        self.stops(lambda: bands(tower(*[0, 10] * 13), heights([0], [10])), "25 runs", "24 connector letters", "switches 25 and 26")
 
 
 if __name__ == "__main__":

@@ -8,11 +8,12 @@ from .plan_reader import PX_PER_CM
 
 PLACE_CM = 2.0          # a `places` entry finds the one junction this close to its position, unless it says `within`
 EXPORT_CM = 0.005       # an export's px have two decimals: no position is known closer than this
-HEIGHT_CM = 0.5         # a height a band lists takes the switches this close to it, unless `levels` says `within`
+HEIGHT_CM = 0.5         # a height takes the switches this close to it: a place's `z`, and a band's unless `levels` has `within`
+LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ"      # of the connectors, one for each run cut between two bands
 
 
 def is_number(v):
-    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and abs(v) < 1e300     # not NaN
 
 
 def by_label(g, ref):
@@ -182,11 +183,13 @@ def read_places(ed):
     return out
 
 
-def relabel_places(g, ed):
+def relabel_places(g, ed, mapped):
     """Number junctions by where they lie in the plan: AnyRail numbers its parts anew on every save, but a position
     stays. A place is the junction's `xy` in the graph in centimetres (a turnout's is midway between its points and its
     straight end). Exactly one junction must lie within the tolerance; none or several stop, naming the place and
-    the junctions. `z` rules out a junction at another known height. The plan's own label is not kept as an alias, since it does not last; `alias` gives a lasting one."""
+    the junctions. `z` rules out a junction known to be more than HEIGHT_CM from that height. The plan's own label is not
+    kept as an alias, since it does not last; `alias` gives a lasting one. `mapped` is what the edit's `map` relabelled,
+    {junction: (old, new)}: a place on one of those stops."""
     N, scale = g["nodes"], place_number(ed, "px_per_cm", PX_PER_CM, "relabel")
     spots = {n: (d["xy"][0] / scale, d["xy"][1] / scale) for n, d in N.items() if d["kind"] != "end" and d.get("xy")}
 
@@ -199,15 +202,19 @@ def relabel_places(g, ed):
     for who, p, within in read_places(ed):          # every place is found before any label changes
         near = sorted(spots, key=lambda n: math.dist(spots[n], p["cm"]))
         hits = [n for n in near if math.dist(spots[n], p["cm"]) <= within + EXPORT_CM
-                and ("z" not in p or N[n].get("z") is None or abs(N[n]["z"] - p["z"]) <= within + 1e-9)]
+                and ("z" not in p or N[n].get("z") is None or abs(N[n]["z"] - p["z"]) <= HEIGHT_CM + 1e-9)]
         if not hits:
             raise SchematicError(f"{who}: no junction within {within:g} cm" +
+                                 (f" and {HEIGHT_CM:g} cm in height" if "z" in p else "") +
                                  (f"; the nearest is {told(near[0], p['cm'])}" if near else ": the graph has no positions")
                                  + f" (positions read at {scale:.4f} px per cm; give px_per_cm if the export has another size)")
         if len(hits) > 1:
             raise SchematicError(f"{who}: {len(hits)} junctions within {within:g} cm: "
                                  f"{'; '.join(told(n, p['cm']) for n in hits)}. Give a nearer position and a smaller "
                                  "`within`, or `z` where they lie over each other")
+        if hits[0] in mapped:
+            old, new = mapped[hits[0]]
+            raise SchematicError(f"{who} is the switch that the same edit's map relabels from {old} to {new}; keep one")
         if hits[0] in found:
             raise SchematicError(f"{who} and {found[hits[0]][0]} are the same junction, {told(hits[0], p['cm'])}")
         found[hits[0]] = (who, p)
@@ -236,11 +243,15 @@ def apply_edits(g, edits):
         if op == "relabel":         # plan part number -> the railroad's switch number
             if "map" not in ed and "places" not in ed:
                 raise SchematicError("relabel needs a map of plan part numbers or a list of places")
+            if not isinstance(ed.get("map", {}), dict):
+                raise SchematicError(f"relabel: map must be an object of old label to new label, not {ed['map']!r}")
+            mapped = {}
             for old, new in ed.get("map", {}).items():
                 n = by_label(g, old)
+                mapped[n] = (old, new)
                 N[n]["alias"], N[n]["label"] = old, new
             if "places" in ed:      # ... or a position in the plan, which a save of the plan does not change
-                relabel_places(g, ed)
+                relabel_places(g, ed, mapped)
         elif op == "remove":        # switches that were not built: their straight route stays as track
             gone = [by_label(g, r) for r in ed["switches"]]
             for x in gone:
@@ -411,7 +422,7 @@ def read_heights(spec):
         who = f"levels: band {b['name']}"
         if "below" in b or "heights" not in b:
             raise SchematicError(f"{who}: give every band `heights` or every band `below`, not some of each")
-        check_keys(b, ("name", "heights"), who)
+        check_keys(b, ("name", "heights", "level"), who)     # `level` is the caller's own, as on a band with `below`
         if not isinstance(b["heights"], list) or not b["heights"]:
             raise SchematicError(f"{who}: heights must be a list of heights in cm, not {b['heights']!r}")
         mine = []
@@ -459,18 +470,47 @@ def levels_by_height(g, spec, z):
 
 
 def levels_below(g, bands, z):
-    """{junction: band index}: the first band whose `below` is above the junction's height (0 when it is not known)."""
+    """{junction: band index}: the first band whose `below` is above the junction's height (0 when it is not known).
+    Only the bands a junction comes to are checked: one that none reaches may lack its `below`."""
     level = {}
-    for b in bands:
-        if "below" not in b:
-            raise SchematicError(f"levels: band {b.get('name')} has neither `below` nor `heights`")
     for n, v in z.items():
         v = v if v is not None else 0
-        level[n] = next((i for i, b in enumerate(bands) if v < b["below"]), None)
-        if level[n] is None:
-            raise SchematicError(f"levels: switch {switch_ref(g['nodes'][n], n)} at {v:g} cm is not below any band's "
-                                 f"`below` (the last is {bands[-1]['below']:g} cm)")
+        who = f"switch {switch_ref(g['nodes'][n], n)} at {v:g} cm"
+        for i, b in enumerate(bands):
+            if not isinstance(b, dict) or "name" not in b:
+                raise SchematicError(f"levels: a band needs a name and `below` or `heights`, not {b!r}")
+            if not isinstance(b.get("below"), (int, float)):
+                raise SchematicError(f"levels: band {b['name']} needs `below`, a number of cm, for {who}, "
+                                     f"not {b.get('below')!r}")
+            if v < b["below"]:
+                level[n] = i
+                break
+        else:
+            raise SchematicError(f"levels: {who} is not below any band's `below`")
     return level
+
+
+def stated_heights(g, spec):
+    """{junction: height, or None when not known}: the plan's, then `assign`, then `treat`, both checked."""
+    z = {n: d.get("z") for n, d in g["nodes"].items() if d["kind"] != "end"}
+    assign, treat = spec.get("assign", {}), spec.get("treat", [])
+    if not isinstance(assign, dict):
+        raise SchematicError(f"levels: assign must be an object of switch to height, not {assign!r}")
+    for ref, to in assign.items():      # owner's choice of band for a junction
+        if not isinstance(to, (int, float, type(None))):
+            raise SchematicError(f"levels: assign gives switch {ref} the height {to!r}; it must be a number of cm")
+        z[by_label(g, ref)] = to
+    if not isinstance(treat, (list, tuple)):
+        raise SchematicError(f"levels: treat must be a list of [low, high, to], not {treat!r}")
+    for row in treat:
+        if not isinstance(row, (list, tuple)) or len(row) != 3 or not all(isinstance(v, (int, float)) for v in row[:2]) \
+                or not isinstance(row[2], (int, float, type(None))):
+            raise SchematicError(f"levels: a treat row is [low, high, to], three heights in cm, not {row!r}")
+        lo, hi, to = row
+        for n, v in z.items():
+            if v is not None and lo <= v < hi:
+                z[n] = to
+    return z
 
 
 def split_levels(g, spec):
@@ -479,15 +519,12 @@ def split_levels(g, spec):
     `spec` is the `levels` override: `bands`, bottom to top as they are listed, each with a `name` and either `below`
     (it takes every height under this one that no band before it took) or `heights` (it takes the heights listed: a
     number, give or take `within`, or a range [lowest, highest]). Before that `assign` gives a junction a height, and then
-    `treat` ([low, high, to]) reads the heights from low up to, not including, high as another height."""
-    N = g["nodes"]
-    z = {n: d.get("z") for n, d in N.items() if d["kind"] != "end"}
-    for ref, to in spec.get("assign", {}).items():      # owner's choice of band for a junction
-        z[by_label(g, ref)] = to
-    for lo, hi, to in spec.get("treat", []):
-        for n, v in z.items():
-            if v is not None and lo <= v < hi:
-                z[n] = to
+    `treat` ([low, high, to]) reads the heights from low up to, not including, high as another height. Where every
+    band has `below`, `heights` is a note."""
+    N, names = g["nodes"], spec["bands"]
+    if not isinstance(names, (list, tuple)):
+        raise SchematicError(f"levels: bands must be a list of bands, not {names!r}")
+    z = stated_heights(g, spec)
     while any(v is None for v in z.values()):       # unknown height: take the nearest neighbour's
         progress = False
         for e in sorted(g["edges"], key=lambda e: e["cm"]):
@@ -496,10 +533,14 @@ def split_levels(g, spec):
                     z[a], progress = z[b], True
         if not progress:
             break
-    names = spec["bands"]
-    by_height = any(isinstance(b, dict) and "heights" in b for b in names)
+    by_height = any(isinstance(b, dict) and "heights" in b and "below" not in b for b in names)
     level = levels_by_height(g, spec, z) if by_height else levels_below(g, names, z)
-    letters = iter("ABCDEFGHJKLMNPQRSTUVWXYZ")
+    cut = [e for e in g["edges"] if e["u"] in level and e["v"] in level and level[e["u"]] != level[e["v"]]]
+    if len(cut) > len(LETTERS):
+        first = " and ".join(switch_ref(N[n], n) for n in (cut[len(LETTERS)]["u"], cut[len(LETTERS)]["v"]))
+        raise SchematicError(f"levels: {len(cut)} runs join two bands, but there are only {len(LETTERS)} connector "
+                             f"letters; the first run without one joins switches {first}")
+    letters = iter(LETTERS)
     for e in list(g["edges"]):
         if e["u"] in level and e["v"] in level and level[e["u"]] != level[e["v"]]:
             L = next(letters)
