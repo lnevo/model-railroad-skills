@@ -92,7 +92,8 @@ def lift(g, x, p1, p2):
     a, b = far(e1, x, p1), far(e2, x, p2)
     g["edges"] = [e for e in g["edges"] if e is not e1 and e is not e2]
     g["edges"].append(dict(e1, id=e1["id"] + "+" + e2["id"], u=a[0], up=a[1], v=b[0], vp=b[1],
-                           cm=round(e1["cm"] + e2["cm"], 1), names=e1["names"] or e2["names"]))
+                           cm=round(e1["cm"] + e2["cm"], 1), names=e1["names"] or e2["names"],
+                           hidden=bool(e1.get("hidden") or e2.get("hidden"))))
 
 
 def set_in(g, x, t, n0, cm_from_first, points_toward_first, names=(None, None), through="B"):

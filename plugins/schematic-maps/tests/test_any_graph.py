@@ -291,6 +291,107 @@ class Like(Folder):
         self.assertEqual(again["edges"], first["edges"])
 
 
+class LikeAgain(Folder):
+    H = b"\x00" * 16 + layer(1, "A")
+
+    def graph(self, data, **kw):
+        write(self.tmp, self.H + data)
+        return G.read(self.any, **kw)
+
+    @staticmethod
+    def flex(x0, x1, z0, z1, y=100.0):
+        return (name("P-2", SYSTEM) + end(x0, y, z0, WEST, SYSTEM) + end(x1, y, z1, EAST, SYSTEM)
+                + curve([(x0 + (x1 - x0) * k / 3, y) for k in range(4)]))
+
+    def three_levels(self):
+        return (turnout(100.0, 100.0, 1) + self.flex(120.0, 320.0, 0.0, 20.0) + turnout(340.0, 100.0, -1, z=20.0)
+                + turnout(340.0, 100.0, 1, z=20.0) + self.flex(360.0, 560.0, 20.0, 40.0)
+                + turnout(580.0, 100.0, -1, z=40.0))
+
+    def stubbed(self, old=None, twice=False):
+        write(self.tmp, self.H + self.three_levels())
+        parts = A.read(self.any)
+        graphs = [G.read(self.any, z_range=r) for r in ((-5, 5), (15, 25), (35, 45))]
+        if old:
+            like.apply(graphs[1], old)
+            if twice:           # the same graph made again before its stubs are added
+                again = G.read(self.any, z_range=(15, 25))
+                like.apply(again, graphs[1])
+                graphs[1] = again
+        with redirect_stderr(io.StringIO()):
+            A.stub_graphs(parts, 10.0, graphs[:2])
+            A.stub_graphs(parts, 30.0, graphs[1:])
+        return graphs[1]
+
+    def test_stubs_of_two_cut_heights_come_back(self):
+        first = self.stubbed()
+        old = json.loads(json.dumps(first).replace("CUT:T2", "CUT:T9"))
+        for e, i in zip(old["edges"], reversed([e["id"] for e in old["edges"]])):
+            e["id"] = i
+        for twice in (False, True):
+            new = self.stubbed(old, twice)
+            self.assertNotIn("like", new)
+            self.assertEqual([(e["id"], e["u"], e["v"]) for e in new["edges"]],
+                             [(e["id"], e["u"], e["v"]) for e in old["edges"]])
+            self.assertEqual(list(new["nodes"]), list(old["nodes"]))
+
+    def test_a_new_stub_takes_a_free_id_and_not_a_gone_one(self):
+        old = self.graph(turnout(100.0, 100.0, 1) + turnout(100.0, 300.0, 1))
+        data = turnout(100.0, 100.0, 1) + self.flex(120.0, 320.0, 0.0, 20.0) + turnout(340.0, 100.0, -1, z=20.0)
+        low, high = self.graph(data, z_range=(-5, 5)), self.graph(data, z_range=(15, 25))
+        old = dict(old, edges=[dict(e, id=f"e{i + 1}") for i, e in enumerate(old["edges"])])
+        like.apply(low, old)
+        gone = set(low["like"]["edges"]) - {e["id"] for e in low["edges"]}
+        A.stub_graphs(A.read(self.any), 10.0, [low, high])
+        ids = [e["id"] for e in low["edges"]]
+        self.assertEqual(len(ids), len(set(ids)))
+        self.assertFalse(gone & set(ids))
+
+    def test_a_double_crossover_turned_a_little_keeps_its_letters(self):
+        def dx(degrees):
+            r = math.radians(degrees)
+            at = lambda a, b: (200 + a * math.cos(r) - b * math.sin(r), 200 + a * math.sin(r) + b * math.cos(r))    # noqa: E731
+            return part((*at(-20, -2.5), WEST - degrees), (*at(20, -2.5), EAST - degrees),
+                        (*at(20, 2.5), EAST - degrees), (*at(-20, 2.5), WEST - degrees))
+        old = self.graph(dx(0.0))
+        for turned in (-0.2, 0.2, 180.0):
+            new = self.graph(dx(turned if turned != 180.0 else 0.0))
+            if turned == 180.0:         # lettered from the other end
+                like._relabel_legs(new, next(n for n, d in new["nodes"].items() if d["kind"] == "dx"), like.TURNS[1])
+            like.apply(new, old)
+            self.assertEqual([(e["u"], e["up"]) for e in new["edges"]], [(e["u"], e["up"]) for e in old["edges"]], turned)
+            self.assertEqual([d.get("hand") for d in new["nodes"].values()], [d.get("hand") for d in old["nodes"].values()])
+
+    def test_a_wye_written_the_other_way_round_keeps_its_b_and_c(self):
+        def wye(swap):
+            legs = [(125.0, 98.5, EAST + 10), (125.0, 101.5, EAST - 10)]
+            return part((100.0, 100.0, WEST), *(legs[::-1] if swap else legs))
+        old, new = self.graph(wye(False)), self.graph(wye(True))
+        like.apply(new, old)
+
+        def ends(g):
+            return {e["up"]: g["nodes"][e["v"]]["xy"] for e in g["edges"]}
+        self.assertEqual(ends(new), ends(old))
+
+    def test_a_three_way_is_matched_whole_or_not_at_all(self):
+        def way(x):
+            return part((x, 100.0, WEST), (x + 34, 100.0, EAST), (x + 33, 96.0, EAST + 10), (x + 33, 104.0, EAST - 10))
+        anchor = turnout(300.0, 300.0, 1)
+        old = self.graph(way(100.0) + anchor)
+        new = self.graph(way(110.2) + anchor)          # one half now lies where the other was
+        like.apply(new, old)
+        halves = core.three_way_parts(new["nodes"])
+        self.assertEqual(len(halves), 1)
+        self.assertEqual(sum(d["kind"] == "switch" for d in new["nodes"].values()), 3)
+
+    def test_removing_a_switch_keeps_a_hidden_track_hidden(self):
+        g = self.graph(turnout(80.0, 100.0, 1) + turnout(100.0, 100.0, 1) + turnout(120.0, 100.0, 1))
+        label = g["nodes"]["S110.0_100.0z0.0"]["label"]
+        edits.apply_edits(g, [dict(op="hidden", tracks=[dict(cm=[110, 100], leg="B")]),
+                              dict(op="remove", switches=[label])])
+        self.assertTrue(any(e["hidden"] for e in g["edges"]))
+
+
 class Hidden(Folder):
     def graph(self, *tracks, **ed):
         g = G.read(self.any)

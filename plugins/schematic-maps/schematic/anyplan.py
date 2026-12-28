@@ -450,14 +450,14 @@ def add_cut_stubs(graph, cuts, cut_z):
                 if leg not in lacks[n] or leg in used[n]:
                     raise PlanError(f"{t}: its run through the {cut_z} cm cut leaves by leg {leg}, but the graph has other "
                                     "track there: the switch does not lie as in this plan")
-            end, eid = f"CUT:{t}{leg if count > 1 else ''}", f"e{len(edges)}"
+            end = f"CUT:{t}{leg if count > 1 else ''}"
             was = old.pop((n, leg), None)
+            taken = {e["id"] for e in edges} | set(like["edges"] if like else ())    # plan --like leaves gaps
+            k = len(edges)
+            while f"e{k}" in taken:
+                k += 1
+            eid = was["id"] if was else f"e{k}"
             if like:
-                taken = {e["id"] for e in edges} | {s["id"] for s in like["stubs"]}
-                k = len(edges)
-                while f"e{k}" in taken:
-                    k += 1
-                eid = was["id"] if was else f"e{k}"
                 held = {s["end"] for s in like["stubs"]}
                 if was:
                     end = was["end"]
@@ -465,7 +465,7 @@ def add_cut_stubs(graph, cuts, cut_z):
                     while end in N or end in held:
                         end += "n"
             if end in N or any(e["id"] == eid for e in edges):
-                raise PlanError(f"{t} already has a cut stub, or the graph's edge ids are not e0 to e{len(edges) - 1}")
+                raise PlanError(f"{t} already has a cut stub, or its id {eid} is in use")
             way = N[n].get("dirs", {}).get(leg)                  # set the end a little way out along that leg
             if not way:
                 raise PlanError(f"{t} has no direction for its leg {leg}, so its cut stub has nowhere to go")
@@ -476,11 +476,14 @@ def add_cut_stubs(graph, cuts, cut_z):
                               district=N[n].get("district", ""), hidden=False, id=eid))
             used[n].add(leg)
             done.append(t)
-    if like:
-        for node, port in old:
-            print(f"warning: like: the old cut stub of {node} leg {port} has no run through the cut now", file=sys.stderr)
+    if like:                # what another cut height adds is still to come
         like_order(graph, like["nodes"], like["edges"])
-        del graph["like"]
+        like["stubs"] = list(old.values())
+        for node, port in old:
+            print(f"warning: like: the old cut stub of {node} leg {port} is not added yet: it stays in the graph's "
+                  "`like` key for another cut height, or no run leaves that leg now", file=sys.stderr)
+        if not old:
+            del graph["like"]
     return done
 
 

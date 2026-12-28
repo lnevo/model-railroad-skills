@@ -125,7 +125,12 @@ def read(path, skip=None, z_range=None, main_section="Mainline", district_map=No
             continue
         if p["kind"] == "turnout":
             order = (p["points"], p["straight"], p["diverging"])
-            key = turnout("S", f"T{i}", *(at[k] for k in order), p)
+            mid = None
+            back = p["ends"][order[0]]["a"] + math.pi
+            off = [abs(math.remainder(p["ends"][k]["a"] - back, math.tau)) for k in order[1:]]
+            if abs(off[0] - off[1]) < math.radians(anyplan.PARALLEL_DEG):     # a wye: neither leg is the straight one
+                mid = midway(at[order[0]], midway(at[order[1]], at[order[2]]))
+            key = turnout("S", f"T{i}", *(at[k] for k in order), p, mid)
             port.update({(i, k): (key, leg) for k, leg in zip(order, "ABC")})
             inside.update({(i, k): math.dist(at[k], nodes[key]["xy"]) / 2 for k in order})
         elif p["kind"] == "threeway":       # two switches a short link apart, keyed as the export keys them

@@ -6,11 +6,15 @@ leg they hang off. What is matched keeps the old graph's node key, edge id and d
 order of nodes and edges; what is new comes after it. Everything else, lengths and positions too, is the plan's."""
 import math
 
+from .core import THREE_WAY_HALF
 from .edits import HEIGHT_CM, PLACE_CM
 from .plan_reader import PX_PER_CM, PlanError
 
 STUB = "CUT:"           # anyplan --cut --stubs names the track ends it adds so
-TURNED = {"A": "C", "C": "A", "B": "D", "D": "B"}       # a double crossover seen the other way round
+# a double crossover's four letterings: as it is, seen the other way round, and the two mirrored ones
+TURNS = ({}, {"A": "C", "C": "A", "B": "D", "D": "B"})
+MIRRORS = ({"A": "B", "B": "A", "C": "D", "D": "C"}, {"A": "D", "D": "A", "B": "C", "C": "B"})
+SAME_WAY = 3.0          # degrees: legs that lie this alike are not told apart
 
 
 def _check(old, name):
@@ -51,27 +55,84 @@ def _match(new, old, name):
     return found
 
 
-def _turn_dx(g, old, found):
-    """A double crossover's legs may be lettered from either end: letter them as the old graph does."""
+def _half(n):
+    m = THREE_WAY_HALF.fullmatch(n)
+    return (m.group(1), m.group(2)) if m else None
+
+
+def _pairs_only(found):
+    """A three-way's two halves are matched to the two halves of one three-way of the old graph, or neither is:
+    one half's key alone would part them."""
+    def whole(n, o):
+        new, old = _half(n), _half(o)
+        if new is None or old is None:
+            return new is None and old is None
+        other = {"1": "2", "2": "1"}[new[1]]
+        return new[1] == old[1] and found.get(f"{new[0]}-{other}") == f"{old[0]}-{other}"
+
+    return {n: o for n, o in found.items() if whole(n, o)}
+
+
+def _relabel_legs(g, n, turn):
+    """Letter junction `n`'s legs anew: the leg now called k is the one called turn[k] before."""
+    d = g["nodes"][n]
+    d["dirs"] = {k: d["dirs"][turn.get(k, k)] for k in d["dirs"]}
+    for e in g["edges"]:
+        for node, port in (("u", "up"), ("v", "vp")):
+            if e[node] == n:
+                e[port] = turn.get(e[port], e[port])        # each turn is its own reverse
+
+
+def _letter_as(g, old, found):
+    """The same junction's legs may be lettered another way: a double crossover from either end, a wye's B and C
+    either way. Letter them as the old graph does."""
     for n, o in found.items():
         d, was = g["nodes"][n], old["nodes"][o]
-        if d["kind"] != "dx" or not was.get("dirs"):
+        if not was.get("dirs") or not d.get("dirs"):
             continue
-        fit = lambda turn: sum(a * b for k in "ABCD" for a, b in zip(d["dirs"][turn.get(k, k)], was["dirs"][k]))  # noqa: E731
-        if fit(TURNED) > fit({}):
-            d["dirs"] = {k: d["dirs"][TURNED[k]] for k in "ABCD"}
-            for e in g["edges"]:
-                for node, port in (("u", "up"), ("v", "vp")):
-                    if e[node] == n:
-                        e[port] = TURNED[e[port]]
+
+        def fit(turn):
+            return sum(a * b for k in d["dirs"] for a, b in zip(d["dirs"][turn.get(k, k)], was["dirs"].get(k, (0, 0))))
+
+        def off(leg, k):     # degrees between the new graph's leg `leg` and the old one's leg k
+            a, b = d["dirs"][leg], was["dirs"][k]
+            return math.degrees(abs(math.atan2(a[0] * b[1] - a[1] * b[0], a[0] * b[0] + a[1] * b[1])))
+
+        if d["kind"] == "dx":       # its hand says which letterings the old one can be
+            hand, mine = was.get("hand"), d.get("hand")
+            turns = TURNS + MIRRORS if hand is None else TURNS if hand == mine else MIRRORS
+            best = max(turns, key=fit)
+            if best:
+                _relabel_legs(g, n, best)
+            if best in MIRRORS:
+                d["hand"] = -d["hand"]
+        else:
+            swap = {"B": "C", "C": "B"}
+            # both legs must fit far better swapped: a turnout changed for one of the other hand fits worse so
+            if all(k in d["dirs"] and k in was["dirs"] for k in "BC") and all(
+                    off(k, k) > SAME_WAY and off(swap[k], k) < off(k, k) / 2 for k in "BC"):
+                _relabel_legs(g, n, swap)
+                d["hand"] = -d["hand"]
+
+
+def _merge(now, before):
+    """The list `now`, with what only `before` holds put back after what it followed there."""
+    out = list(now)
+    for i, item in enumerate(before):
+        if item not in out:
+            at = next((out.index(p) + 1 for p in reversed(before[:i]) if p in out), 0)
+            out.insert(at, item)
+    return out
 
 
 def apply(g, old, name="the old graph"):
-    """Rewrite graph `g` like `old`; returns the notes. Where `old` holds cut stubs, g["like"] keeps what
-    anyplan.add_cut_stubs needs to add them as `old` had them."""
+    """Rewrite graph `g` like `old`; returns the notes. Where `old` holds cut stubs (or still waits for some), or
+    holds tracks that are gone, g["like"] keeps what anyplan.add_cut_stubs needs: the stubs to add as `old` had
+    them, and the ids not to give out again."""
     _check(old, name)
-    found = _match(g, old, name)
-    _turn_dx(g, old, found)
+    pending = old.get("like") or dict(nodes=[], edges=[], stubs=[])     # an old graph not yet given its stubs
+    found = _pairs_only(_match(g, old, name))
+    _letter_as(g, old, found)
     inv = {o: n for n, o in found.items()}
     at = {}
     for e in g["edges"]:
@@ -79,6 +140,11 @@ def apply(g, old, name="the old graph"):
         at[(e["v"], e["vp"])] = (e, (e["u"], e["up"]), True)
 
     ends, ids, stubs, lost = {}, {}, [], []         # new end key -> old; new edge (by identity) -> old id
+    for s in pending["stubs"]:
+        if s["node"] in inv:
+            stubs.append(dict(s))
+        else:
+            lost.append(f"the cut stub of {s['node']} leg {s['port']}")
     for was in old["edges"]:
         sides = [(was["u"], was["up"]), (was["v"], was["vp"])]
         cut = [k for k, (n, _) in enumerate(sides) if old["nodes"][n]["kind"] == "end" and n.startswith(STUB)]
@@ -118,7 +184,8 @@ def apply(g, old, name="the old graph"):
     for e in g["edges"]:
         e["u"], e["v"] = rename.get(e["u"], e["u"]), rename.get(e["v"], e["v"])
 
-    spare = 1 + max((int(i[1:]) for i in [x["id"] for x in old["edges"]] if str(i)[1:].isdigit()), default=-1)
+    had = _merge([x["id"] for x in old["edges"]], pending["edges"])
+    spare = 1 + max((int(i[1:]) for i in had if str(i)[1:].isdigit()), default=-1)
     new_edges = []
     for e in g["edges"]:
         if id(e) in ids:
@@ -128,9 +195,10 @@ def apply(g, old, name="the old graph"):
             new_edges.append(e)
     added = [n for n in nodes if n not in old["nodes"]]
     g["nodes"] = nodes
-    order(g, list(old["nodes"]), [x["id"] for x in old["edges"]])
-    if stubs:
-        g["like"] = dict(nodes=list(old["nodes"]), edges=[x["id"] for x in old["edges"]], stubs=stubs)
+    keys = _merge(list(old["nodes"]), pending["nodes"])
+    order(g, keys, had)
+    if stubs or set(had) - {e["id"] for e in g["edges"]}:
+        g["like"] = dict(nodes=keys, edges=had, stubs=stubs)
 
     notes = [f"like {name}: {len(found)} junctions, {len(ids)} tracks keep their key, id, direction and order"]
     notes += [f"like {name}: no longer in the plan as it was: {what}" for what in
