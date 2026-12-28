@@ -14,7 +14,7 @@ import json
 import pickle
 from pathlib import Path
 
-from . import cache, columns, direction, draw, edits, layers, layout, mileposts, stations
+from . import cache, columns, direction, draw, edits, layers, layout, mileposts, offsets, stations
 from .core import SchematicError, helix_order
 from .draw import DEFAULTS
 
@@ -115,6 +115,7 @@ def build_input(graph, name, opts, tracks, log, milepost=None, prepared=None):
     the graph already through `prepare`, which is then copied rather than prepared again."""
     g = copy.deepcopy(prepared) if prepared is not None else prepare(graph, opts, tracks)
     opts["helix_tracks"] = tracks
+    offsets.check_labels(g["nodes"], opts, name)        # `row_offset`: its shape and its switches, before any layout
     rail = {}
     if opts.get("main_route") and (opts.get("facing_letters") or opts.get("direction_arrows")):
         rail, conflicts = direction.east(g, opts["main_route"], lambda r: edits.by_label(g, r))
@@ -129,9 +130,12 @@ def build_input(graph, name, opts, tracks, log, milepost=None, prepared=None):
         try:
             band = layout.layout(sub, opts, w)
         except SchematicError as e:
-            if not sub.get("piece"):        # the largest piece (or the only one) must draw; a smaller piece that cannot
-                raise                       # be laid out is said in the log, and the other pieces still draw
-            log.append(f"{title}: not drawn, {e}")
+            if not sub.get("piece") or isinstance(e, offsets.RowOffsetError):   # the largest piece (or the only one)
+                raise                       # must draw, and a piece is never dropped because of a `row_offset`; a smaller
+                #                             piece that cannot be laid out is said in the log, and the other pieces draw
+            lost = offsets.on_band(sub["nodes"], opts)      # a preference that goes undrawn with the piece: say so
+            log.append(f"{title}: not drawn, {e}" + (f"; its row_offset for switch {', '.join(lost)} is not applied"
+                                                     if lost else ""))
             skipped |= {str(d.get("label")) for d in sub["nodes"].values() if d["kind"] != "end" and d.get("label")}
             continue
         if milepost:
@@ -147,6 +151,11 @@ def build_input(graph, name, opts, tracks, log, milepost=None, prepared=None):
         log.append(f"{title}: {len(found)} drawing faults {[layout.describe_fault(f) for f in found]}"
                    + (f"; {len(band['relaxed'])} relaxed {band['relaxed']}" if band.get("relaxed") else "")
                    + (f"; {len(w)} warnings {w}" if w else ""))
+    for label in offsets.read(opts):
+        titles = [t for t, b, _ in out if offsets.switches_named(b["nodes"], label)]
+        line = f"{name}: row_offset {label} moves a switch of that number in each of {' and '.join(titles)}"
+        if len(titles) > 1 and line not in log:
+            log.append(line)
     if skipped:         # a switch in a piece that was not drawn cannot be asked of the checks below: leave it out, say so
         opts = without_switches(opts, skipped, log)
     draw.check_control_points(opts, out, name)

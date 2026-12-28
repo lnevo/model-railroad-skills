@@ -4,7 +4,7 @@ import itertools
 
 from .columns import Unsettled, node_text, overlaps, place, spans
 from .core import JUNCTION, SchematicError, dedupe  # noqa: F401
-from . import rules
+from . import offsets, rules
 from .orient import build, columns, loops_of, orient, split_through_loops
 from .rows import Rows
 from .sweep import sweep
@@ -37,7 +37,8 @@ def describe_fault(f):
 
 def layout(g, opts, warnings):
     """Try the cheapest few orientations and keep the drawing with the fewest faults. Tracks named in the
-    `turnbacks` preference are turnbacks in every orientation tried."""
+    `turnbacks` preference are turnbacks in every orientation tried. The `row_offset` preference takes no part in
+    that choice: the drawing kept is the one made without it, and the part it names is then moved (move_out)."""
     best = None
     g, notes = split_through_loops(g)
     warnings.extend(notes)
@@ -89,7 +90,84 @@ def layout(g, opts, warnings):
         raise SchematicError(f"no drawing found: the column placement did not settle in any of the {len(found)} "
                              "orientations tried")
     warnings.extend(best[2])
-    return best[1]
+    return move_out(best[1], g, opts, warnings)
+
+
+def move_out(band, g, opts, warnings):
+    """The finished drawing with each `row_offset` switch and what hangs off it moved out (offsets.apply). Only the
+    columns are placed again: the orientation and the rows are the ones the search chose, so a fault the move makes
+    stays on the band and is reported. They are placed under the column rules the search settled with, which keep
+    apart tracks the move does not touch, and again from no rules; the drawing with fewer ends out of place, then
+    fewer faults, is kept (the first on a tie). RowOffsetError when the drawing cannot take the preference."""
+    order, enclosed, ev, notes, relaxed, rules_kept, rules_refused = band.pop("placing")
+    nodes, strands = band["nodes"], band["strands"]
+    wanted = offsets.resolve(nodes, opts)
+    if not wanted:
+        return band
+    R = offsets.apply(band["R"], nodes, strands, wanted)
+    def placed(xcons, refused):
+        for _ in range(12):
+            x, need, rel, xcons = hold_columns(nodes, strands, R, enclosed, opts, xcons, refused,
+                                               list(notes) if relaxed else None)
+            out = dict(band, R=R, x=x, need=need, relaxed=list(rel or []))
+            more = (slope_rules(out, ev) | column_holds(out, order, ev, set())[1]) - xcons - refused
+            if not more:
+                break
+            xcons |= more
+        return out
+
+    tries, failed = [], None
+    for start in ((rules_kept, rules_refused), (set(), set())):
+        try:
+            tries.append(placed(set(start[0]), set(start[1])))
+        except Unsettled as e:
+            failed = e
+    if not tries:
+        named = " and ".join(label for _, label, _, _ in wanted)
+        raise offsets.RowOffsetError(f"row_offset for switch {named}: with the part moved out the columns cannot "
+                                     f"be placed: {failed}") from failed
+    out = min(tries, key=lambda t: (end_violations(nodes, t["x"], g, opts), len(faults(t)) + len(t["relaxed"])))
+    if end_violations(nodes, out["x"], g, opts) > end_violations(nodes, band["x"], g, opts):
+        warnings.append("row_offset: the moved part goes past an end that a preference places (the west end, or a "
+                        "helix end's side)")
+    return out
+
+
+def hold_columns(nodes, strands, R, enclosed, opts, xcons, refused, rel):
+    """columns.place for the rows `R` under the column rules `xcons`; `rel` is None, or the relaxed pass's notes so far.
+    Returns (x, need, notes, the rules kept); the rules that cannot hold are added to `refused`."""
+    try:
+        tried = None if rel is None else list(rel)      # a try that fails leaves no notes behind
+        x, need = place(nodes, strands, R, enclosed, opts, xcons, relaxed=tried)
+        return x, need, tried, xcons
+    except Unsettled:               # a clearance rule that cannot hold with the new rows: keep the ones that can
+        kept = set()
+        for rule in sorted(xcons):
+            try:
+                place(nodes, strands, R, enclosed, opts, kept | {rule}, relaxed=None if rel is None else [], check=True)
+                kept.add(rule)
+            except Unsettled:
+                refused.add(rule)
+        x, need = place(nodes, strands, R, enclosed, opts, kept, relaxed=rel)
+        return x, need, rel, kept
+
+
+def column_holds(band, order, ev, known):
+    """(clash, apart): the runs that overlap on a row (not in `known`), split into those only rows can part and the
+    column rules that slide a stub along its row."""
+    nodes, strands, R, x, need = (band[k] for k in ("nodes", "strands", "R", "x", "need"))
+    clash, apart = set(), set()
+    for a, b in overlaps(nodes, strands, R, x, need, order) - known:
+        (sa, da), (sb, db) = ((strands[k]["src"][0], strands[k]["dst"][0]) for k in (a, b))
+        stub = lambda p, q: nodes[p]["kind"] == "end" or nodes[q]["kind"] == "end"
+        gap = lambda p, q: 1 + sum(nodes[t].get("sub") in ("link", "helix") for t in (p, q))    # room for the circles
+        if ev[da] < ev[sb] and stub(da, sb):    # a ends before b starts and one is a stub: slide it along the row
+            apart.add((da, sb, gap(da, sb)))
+        elif ev[db] < ev[sa] and stub(db, sa):
+            apart.add((db, sa, gap(db, sa)))
+        else:
+            clash.add((a, b))
+    return clash, apart
 
 
 def west_end_node(g, opts):
@@ -155,33 +233,11 @@ def layout_one(g, sig, T, opts, warnings, relax=False, big=False):
             rel = [] if relax else None     # each relaxation made in this round, listed as a fault on the band
             if relax:
                 R = relax_rows(R, nodes, strands, rel)
-            try:
-                tried = list(rel) if relax else None        # a try that fails leaves no notes behind
-                x, need = place(nodes, strands, R, enclosed, opts, xcons, relaxed=tried)
-                if relax:
-                    rel[:] = tried
-            except Unsettled:               # a clearance rule that cannot hold with the new rows: keep the ones that can
-                kept = set()
-                for rule in sorted(xcons):
-                    try:
-                        place(nodes, strands, R, enclosed, opts, kept | {rule}, relaxed=[] if relax else None, check=True)
-                        kept.add(rule)
-                    except Unsettled:
-                        refused.add(rule)
-                xcons = kept
-                x, need = place(nodes, strands, R, enclosed, opts, xcons, relaxed=rel)
-            band = dict(nodes=nodes, strands=strands, R=R, x=x, need=need, turnbacks=T, relaxed=list(rel or []))
-            clash, apart = set(), set()
-            for a, b in overlaps(nodes, strands, R, x, need, order) - rows.extra:
-                (sa, da), (sb, db) = ((strands[k]["src"][0], strands[k]["dst"][0]) for k in (a, b))
-                stub = lambda p, q: nodes[p]["kind"] == "end" or nodes[q]["kind"] == "end"
-                gap = lambda p, q: 1 + sum(nodes[t].get("sub") in ("link", "helix") for t in (p, q))    # room for the circles
-                if ev[da] < ev[sb] and stub(da, sb):    # a ends before b starts and one is a stub: slide it along the row
-                    apart.add((da, sb, gap(da, sb)))
-                elif ev[db] < ev[sa] and stub(db, sa):
-                    apart.add((db, sa, gap(db, sa)))
-                else:
-                    clash.add((a, b))
+            notes = list(rel or [])         # what relax_rows alone noted, for move_out
+            x, need, rel, xcons = hold_columns(nodes, strands, R, enclosed, opts, xcons, refused, rel)
+            band = dict(nodes=nodes, strands=strands, R=R, x=x, need=need, turnbacks=T, relaxed=list(rel or []),
+                        placing=(order, enclosed, ev, notes, relax, set(xcons), set(refused)))
+            clash, apart = column_holds(band, order, ev, rows.extra)
             more = (slope_rules(band, ev) | apart) - xcons - refused
             if not clash and not more:
                 break
