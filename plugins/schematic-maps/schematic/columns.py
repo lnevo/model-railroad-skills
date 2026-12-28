@@ -100,10 +100,11 @@ def points_on_straight(nodes, srow, nrow, end):
     return b in srow and srow[b] == nrow.get(n)
 
 
-def run_cells(nodes, strands, R, sid, opts, ladder, long=True):
+def run_cells(nodes, strands, R, sid, opts, ladder, long=True, spare=True):
     """(columns of the slope at its left end, of the slope at its right end, least columns in all, drawn tight) of strand
     `sid`, not a diagonal. `ladder`: rules.ladder_switches. `long`: a long track gets a level run that shows it as one;
-    without it only the name, the slopes and the hints say how short the track may be."""
+    without it only the name, the slopes and the hints say how short the track may be. `spare`: a track to an end gets
+    a column more than that; without it one to a plain bumper does not."""
     srow, nrow, s = R["srow"], R["nrow"], strands[sid]
     u, v = s["src"][0], s["dst"][0]
     su = abs(srow[sid] - nrow[u]) if u in nrow else 0
@@ -117,7 +118,8 @@ def run_cells(nodes, strands, R, sid, opts, ladder, long=True):
             h = max(h, hint[2])
     h += opts.get("_room", {}).get(s["edge"], 0)     # R12: cells claimed by labels that found no free position
     if nodes[u]["kind"] == "end" or nodes[v]["kind"] == "end":
-        h = max(h, 1) + 1
+        marked = any(nodes[t].get("sub") not in (None, "bumper") for t in (u, v))   # a helix, a cut, an arrow
+        h = max(h, 1) + (1 if spare or marked else 0)
     if (su or sv) and not ({u, v} & ladder) and (points_on_straight(nodes, srow, nrow, s["src"])
                                                 or points_on_straight(nodes, srow, nrow, s["dst"])):
         h = max(h, 1)               # a track sloping into a switch's points runs level a cell first, so the points

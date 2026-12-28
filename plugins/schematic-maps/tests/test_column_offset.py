@@ -3,6 +3,7 @@ of everything left alone. Small made-up tracks only, and the example's sheet."""
 import copy
 import json
 import random
+import re
 import shutil
 import tempfile
 import unittest
@@ -213,6 +214,165 @@ class Several(unittest.TestCase):
                 solve(crossover(), column_offset=value)
 
 
+YARD = "18A-e0 300,18B-20A 300,18C-e9 100,20B-19A 400,20C-e2 200,19B-e3 {},19C-e4 {}"      # 19 last, a stub on each leg
+
+
+def kept(by):
+    return {"columns": by, "keep_width": True}
+
+
+def yard(*cm):
+    return made_up(YARD.format(*cm))
+
+
+def span(band):
+    return min(band["x"].values()), max(band["x"].values())
+
+
+class KeepWidth(unittest.TestCase):
+    """An object value with "keep_width": the columns come from the tracks on the switch's other side."""
+    check_drawn = Slid.check_drawn
+
+    def test_the_stubs_beyond_give_up_the_column_the_run_gains(self):
+        base = solve(yard(250, 250))
+        plain, out = (solve(yard(250, 250), column_offset={"19": v}) for v in (1, kept(1)))
+        self.assertEqual(span(plain)[1], span(base)[1] + 1)
+        self.assertEqual(moved(base, out), {"19": 1})           # so each stub beyond it is a column shorter
+        self.check_drawn(base, out)
+
+    def test_the_page_keeps_its_scale(self):
+        scale = lambda v: re.search(r"scale\(([\d.]+)\)", built(g, {"column_offset": v}).svg())[1]
+        g = made_up(YARD.replace("400", "9000").format(250, 250))
+        g["edges"][3]["names"] = ["A track whose name is long enough to make this band wider than the page is at full size, " * 2]
+        self.assertLess(float(scale({})), 1)
+        self.assertEqual(scale({"19": kept(1)}), scale({}))
+        self.assertLess(float(scale({"19": 1})), float(scale({})))
+
+    def test_the_other_way_the_stub_at_the_edge_grows(self):
+        base, out = solve(yard(250, 250)), solve(yard(250, 250), column_offset={"19": kept(-1)})
+        self.assertEqual((moved(base, out)["19"], span(out)), (-1, span(base)))
+        self.assertNotIn("e4", moved(base, out))
+        self.check_drawn(base, out)
+
+    def test_spare_columns_go_first_and_only_the_track_at_the_edge_is_drawn_short(self):
+        base, out = solve(yard(100, 100)), solve(yard(100, 100), column_offset={"19": kept(1)})
+        self.assertEqual(moved(base, out), {"19": 1, "e3": 1})      # e3 ends a column short of the edge, e4 at it
+        self.check_drawn(base, out)
+
+    def test_more_than_the_tracks_can_give_stops_and_says_the_most(self):
+        with self.assertRaisesRegex(along.ColumnOffsetError, "column_offset for switch 19: it cannot go 9 columns further right "
+                                    "in the width the band keeps, at most 2: the tracks between it and the edge") as e:
+            solve(yard(250, 250), column_offset={"19": kept(9)})
+        self.assertNotIn("\0", str(e.exception))
+        self.check_drawn(solve(yard(250, 250)), solve(yard(250, 250), column_offset={"19": kept(2)}))
+
+    def test_it_can_stop_where_the_plain_number_fits_and_says_so(self):
+        g = "1A-2A 20,1C-3C 400,1B-e1B 100,2B-e2B 400,2C-e2C 400,3A-e3A 100,3B-e3B 100"
+        width = lambda band: span(band)[1] - span(band)[0]
+        self.assertEqual(width(solve(made_up(g), column_offset={"3": 2})), width(solve(made_up(g))))
+        with self.assertRaisesRegex(along.ColumnOffsetError, "at most 1: .*the plain number, without keep_width, may still fit"):
+            solve(made_up(g), column_offset={"3": kept(2)})
+
+    def test_a_name_and_a_connector_keep_their_columns(self):
+        g = yard(250, 250)
+        g["edges"][-1]["names"] = ["Coal Dock Lead"]
+        base = solve(copy.deepcopy(g))
+        with self.assertRaisesRegex(along.ColumnOffsetError, "at most 1: "):
+            solve(copy.deepcopy(g), column_offset={"19": kept(5)})
+        s = built(g, {"column_offset": {"19": kept(1)}})
+        self.assertEqual(span(s.bands[0][1]), span(base))
+        self.assertIn("COAL DOCK LEAD", s.svg())
+        self.assertFalse([w for w in s.log if "no free position" in w])
+        g = yard(100, 100)
+        for n in ("e3", "e4"):
+            g["nodes"][n].update(sub="link", label="K", to="X")
+        with self.assertRaisesRegex(along.ColumnOffsetError, "cannot go 1 column further right in the width the band keeps: "):
+            solve(g, column_offset={"19": kept(1)})
+
+    def test_a_sidings_two_tracks_do_not_meet(self):
+        spec = "1A-e0 300,1B-2C 900,1C-2B 800,2A-e1 300"
+        for hands in ((1, 1), (1, -1), (-1, 1), (-1, -1)):
+            g = made_up(spec)
+            g["nodes"]["1"]["hand"], g["nodes"]["2"]["hand"] = hands
+            base, n = solve(copy.deepcopy(g)), 0
+            for label, by in ((k, i * way) for k in "12" for way in (1, -1) for i in range(1, 9)):
+                try:
+                    out = solve(copy.deepcopy(g), column_offset={label: kept(by)})
+                except along.ColumnOffsetError:
+                    continue
+                n += 1
+                self.check_drawn(base, out)
+                self.assertEqual((moved(base, out)[label], span(out)), (by, span(base)))
+                self.assertGreater(where(out)["2"][0] - where(out)["1"][0], 1)
+            self.assertGreater(n, 3)
+
+    def test_random_bands_keep_their_width_and_get_no_new_fault(self):
+        r, tried = random.Random(5), 0
+        for _ in range(25):
+            n = r.randint(3, 6)
+            free, items = {str(k): list("ABC") for k in range(1, n + 1)}, []
+            for k in range(2, n + 1):
+                o = r.choice([m for m in free if int(m) < k and free[m]])
+                items.append((o + free[o].pop(r.randrange(len(free[o]))), str(k) + free[str(k)].pop(r.randrange(3))))
+            left = [k for k in free if free[k]]
+            if len(left) > 1:                   # and one more track between two of them: a siding or a turnback
+                a, b = r.sample(left, 2)
+                items.append((a + free[a].pop(), b + free[b].pop()))
+            items += [(k + p, f"e{k}{p}") for k in free for p in free[k]]
+            g = made_up(",".join(f"{a}-{b} {r.choice((30, 100, 400))}" for a, b in items))
+            base = solve(copy.deepcopy(g))
+            if layout.check(base):
+                continue
+            for label, by in ((str(r.randint(1, n)), v) for v in (1, -1, 2, -3)):
+                try:
+                    out = solve(copy.deepcopy(g), column_offset={label: kept(by)})
+                except along.ColumnOffsetError as e:
+                    self.assertIn(f"column_offset for switch {label}: ", str(e))
+                    continue
+                tried += 1
+                self.assertEqual((layout.check(out), out["R"], span(out)), ([], base["R"], span(base)), (items, label, by))
+                self.assertEqual(moved(base, out)[label], by)
+        self.assertGreater(tried, 30)
+
+    def test_false_is_the_plain_number(self):
+        a, b = (solve(yard(250, 250), column_offset={"19": v}) for v in (1, {"columns": 1, "keep_width": False}))
+        self.assertEqual(a["x"], b["x"])
+
+    def test_beside_a_plain_number_the_width_is_the_one_that_leaves(self):
+        base, plain = solve(yard(250, 250)), solve(yard(250, 250), column_offset={"20": 4})
+        out = solve(yard(250, 250), column_offset={"20": 4, "19": kept(3)})
+        by = moved(base, out)
+        self.assertEqual((by["20"], by["19"], span(out)), (4, 3, span(plain)))
+        self.assertGreater(span(plain)[1], span(base)[1])
+        self.check_drawn(base, out)
+
+    def test_beside_a_switch_sent_to_an_end_no_edge_moves(self):
+        base = solve(yard(500, 300))            # 19's level stub at the edge, the sloped one a column short of it
+        for way in ("left", "right"):
+            out, log = logged(yard(500, 300), column_offset={"18": kept(1), "19": way})
+            self.assertEqual((span(out), moved(base, out)["18"]), (span(base), 1))
+            self.check_drawn(base, out)
+        self.assertRegex(log[-1], "switch 19 is .* right.*: the band|further right, where the band would not keep its width")
+
+    def test_with_the_sibling_keys(self):
+        n = 0
+        for prefs in ({"row_offset": {"20": 1}}, {"switch_side": {"31": "above"}}, {"mirror": {"10": "C"}},
+                      {"mirror": {"30": "B"}, "switch_side": {"31": "below"}, "row_offset": {"20": 1}}):
+            base = solve(branches(), **prefs)
+            for by in (1, -1):
+                out = solve(branches(), column_offset={"20": kept(by)}, **prefs)
+                self.assertEqual((moved(base, out)["20"], span(out), out["R"]), (by, span(base), base["R"]), prefs)
+                self.assertEqual(layout.check(out), layout.check(base), prefs)
+
+    def test_numbers_that_do_not_fit_together_name_the_switches(self):
+        g = "1A-e0 300,1B-e1 900,1C-2A 200,2B-e2 100,2C-e3 300"
+        with self.assertRaisesRegex(along.ColumnOffsetError, "switch 1: .* keeps with the other numbers as they are, nor any less: "):
+            solve(made_up(g), column_offset={"1": kept(9), "2": kept(9)})
+        with self.assertRaisesRegex(along.ColumnOffsetError, "column_offset for switch 1 and switch 2: the band cannot keep its "
+                                                             "width when switch 2 moves by all of these"):
+            solve(made_up(g), column_offset={"1": kept(2), "2": kept(9)})
+
+
 class WithTheOthers(unittest.TestCase):
     def test_it_is_counted_on_the_drawing_the_others_left(self):
         for prefs in ({"row_offset": {"20": 1}}, {"switch_side": {"31": "above"}}, {"switch_side": {"31": "below"}},
@@ -331,10 +491,17 @@ class Stops(unittest.TestCase):
         with mock.patch.object(layout, "layout", side_effect=AssertionError("laid out")):
             for bad in ([["20", 1]], "20", 1, True):
                 self.stops(branches(), bad, "column_offset must be an object of switch label to columns")
-            for bad in (1.5, "1", "end", "Right", "", True, None, [1], {"columns": 1}):
+            for bad in (1.5, "1", "end", "Right", "", True, None, [1]):
                 self.stops(branches(), {"20": bad}, "column_offset for switch 20: the value must be a whole number")
             for bad in (0, 51, -51):
                 self.stops(branches(), {"20": bad}, f"switch 20: columns must be 1 to 50, or -1 to -50 to the left, not {bad}")
+            for bad in ({}, {"columns": 1}, {"keep_width": True}, {"columns": 1, "keep_width": True, "rows": 1}):
+                self.stops(branches(), {"20": bad}, 'switch 20: an object value holds "columns" and "keep_width", both')
+            for bad in (1, "yes", None):
+                self.stops(branches(), {"20": {"columns": 1, "keep_width": bad}}, '"keep_width" must be true or false')
+            self.stops(branches(), {"20": kept("right")}, "columns must be a whole number, not 'right'")
+            for bad in (0, 51, 1.5, True):
+                self.stops(branches(), {"20": kept(bad)}, "switch 20: ")
             self.stops(branches(), {" ": 1}, "switch label must be a non-empty string")
             self.stops(branches(), {"99": 1}, "fx: column_offset names switch 99, which this input does not have")
             self.stops(branches({"20": "20*"}), {"20": 1, "20*": 2}, "which are the same switch")

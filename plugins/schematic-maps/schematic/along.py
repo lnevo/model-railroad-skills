@@ -2,6 +2,7 @@
 
     "column_offset": {"20": 3}              # three columns to the right; -3 is three to the left
     "column_offset": {"20": "right"}        # to the right end of its run: next to the switch there
+    "column_offset": {"20": {"columns": 3, "keep_width": true}}     # three to the right, the band no wider for it
 
 A switch's run is the track at its points and the track on its level leg. The switch slides along it: one track grows
 and the other shrinks. What only the sloped leg joins to the band hangs off the switch and moves with it as one; a
@@ -13,6 +14,13 @@ With a number the switch moves exactly so many columns. What is in its way, on a
 it must go: the spare columns of the tracks ahead are used up first, and the band grows wider when they run out.
 "right" and "left" push nothing: the switch goes as far as the tracks as drawn leave room. The tracks it slides along
 keep the columns their names, their slopes and the `min_cells` hints need, not the ones that show a long track as long.
+
+With "keep_width" what stands in the band's outermost columns stays there and nothing passes it: the columns that the
+run on one side of the switch gains come from the tracks on its other side. Spare columns are used up first; then the
+tracks up against the edge, stubs too, are drawn shorter, down to what their names, slopes and `min_cells` hints need,
+and one level column at a bumper. When that is not enough the key stops, naming the switch and how far it can go; the
+plain number may still fit, even with no wider band, since it does not hold what stands at the edges. With plain
+numbers on the same band, the width kept is the one those leave, and a switch sent to an end changes neither edge.
 
 It is applied last, to the finished columns, after `mirror`, `switch_side` and `row_offset`: columns are counted on the
 drawing those left. No row changes, and what lies on each row keeps its order from left to right (row_order), so a
@@ -42,18 +50,33 @@ class ColumnOffsetError(SchematicError):
 
 
 def read(opts):
-    """The `column_offset` preference as {switch label: columns, or "left" or "right"}, empty when absent, its shape
-    checked."""
+    """The `column_offset` preference as {switch label: (columns, or "left" or "right"; whether the band keeps its
+    width)}, empty when absent, its shape checked."""
     got = opts.get("column_offset")
     if got is None:
         return {}
     if not isinstance(got, dict):
         raise ColumnOffsetError("column_offset must be an object of switch label to columns, as {\"20\": 3} or "
                                 f"{{\"20\": \"right\"}}, not {got!r}")
+    out = {}
     for label, by in got.items():
         if not isinstance(label, str) or not label.strip():
             raise ColumnOffsetError(f"column_offset: a switch label must be a non-empty string, not {label!r}")
+        keep = False
+        if isinstance(by, dict):
+            if set(by) != {"columns", "keep_width"}:
+                raise ColumnOffsetError(f"column_offset for switch {label}: an object value holds \"columns\" and "
+                                        "\"keep_width\", both, as {\"columns\": 3, \"keep_width\": true}, not "
+                                        f"{sorted(map(str, by))}")
+            keep, by = by["keep_width"], by["columns"]
+            if not isinstance(keep, bool):
+                raise ColumnOffsetError(f"column_offset for switch {label}: \"keep_width\" must be true or false, not "
+                                        f"{keep!r}")
+            if isinstance(by, str):
+                raise ColumnOffsetError(f"column_offset for switch {label}: beside \"keep_width\" the columns must be a "
+                                        f"whole number, not {by!r}")
         if isinstance(by, str) and by in ENDS:
+            out[label] = (by, keep)
             continue
         if isinstance(by, bool) or not isinstance(by, int):
             raise ColumnOffsetError(f"column_offset for switch {label}: the value must be a whole number of columns (to "
@@ -61,7 +84,8 @@ def read(opts):
         if not 1 <= abs(by) <= MAX_COLUMN_OFFSET:
             raise ColumnOffsetError(f"column_offset for switch {label}: columns must be 1 to {MAX_COLUMN_OFFSET}, or -1 "
                                     f"to -{MAX_COLUMN_OFFSET} to the left, not {by}")
-    return dict(got)
+        out[label] = (by, keep)
+    return out
 
 
 def check_labels(nodes, opts, where):
@@ -85,15 +109,15 @@ def on_band(nodes, opts):
 
 
 def resolve(nodes, opts):
-    """[(switch node, label, value)] of the `column_offset` keys that name a switch of this band, by label order. A
-    label that names several switches of the band is an error."""
+    """[(switch node, label, value, whether the band keeps its width)] of the `column_offset` keys that name a switch of
+    this band, by label order. A label that names several switches of the band is an error."""
     out = []
-    for label, by in sorted(read(opts).items()):
+    for label, (by, keep) in sorted(read(opts).items()):
         hits = switches_named(nodes, label)
         if len(hits) > 1:
             raise ColumnOffsetError(f"column_offset for switch {label}: {len(hits)} switches of this band have that "
                                     "number (the halves of a crossover share one); it cannot say which to move")
-        out += [(n, label, by) for n in hits]
+        out += [(n, label, by, keep) for n in hits]
     return out
 
 
@@ -140,12 +164,12 @@ def moving(R, nodes, strands, n, label):
     return out, halves
 
 
-def rules(R, nodes, strands, x, need, enclosed):
+def rules(R, nodes, strands, x, need, enclosed, stubs=True):
     """[(left node, right node, least columns between them, why)] that the drawing `x` keeps and a move must keep too:
     each track's own need, the tracks a turnback is drawn round (as columns.place has them), the order on each row
     (row_order), and the full length of what never stretches: a diagonal, the link in a three-way switch, a stub on
-    a sloped leg. `why` is (the tracks or turnbacks concerned). One that `x` itself does not keep (a relaxed or faulty
-    drawing) is held at what it has."""
+    a sloped leg (without `stubs` such a stub has only its track's own need). `why` is (the tracks or turnbacks
+    concerned). One that `x` itself does not keep (a relaxed or faulty drawing) is held at what it has."""
     out = [(s["src"][0], s["dst"][0], need[sid][2], (sid,)) for sid, s in strands.items()]
     for t, inside in enclosed.items():
         for sid in inside:
@@ -156,7 +180,7 @@ def rules(R, nodes, strands, x, need, enclosed):
     sloped = {leg[1] for n, d in nodes.items() if d["kind"] == "switch" for leg in (sloped_leg(R, nodes, strands, n),) if leg}
     for sid, s in strands.items():
         u, v = s["src"][0], s["dst"][0]
-        stub = sid in sloped and "end" in (nodes[u]["kind"], nodes[v]["kind"])
+        stub = stubs and sid in sloped and "end" in (nodes[u]["kind"], nodes[v]["kind"])
         if sid in R["diag"] or {u, v} in threes or stub:
             out += [(u, v, x[v] - x[u], (sid,)), (v, u, x[u] - x[v], (sid,))]
     return [(u, v, min(w, x[v] - x[u]), why) for u, v, w, why in out if u != v]
@@ -265,51 +289,98 @@ def room(x, part, way, held):
     return least, why
 
 
+def slid(x, counted, parts, held, loose=None, fixed=()):
+    """pushed's result for the numbers `counted`, [(label, columns, the switches that must go exactly so far)], on the
+    columns `x`. Each part goes along and pushes what is in its way under the rules `held`; then the switches stand where
+    the numbers put them, and the nodes `fixed` ({node: column}) where they are, under the rules `loose` (`held` when
+    None), which ask no more than `held` does."""
+    new = dict(x)
+    for way in (1, -1):
+        for label, by, _ in counted:
+            for k in parts[label] if by * way > 0 else ():
+                new[k] += by
+        new = cleared(new, way, held)
+    pins = dict(fixed)
+    pins.update({k: x[k] + sum(by for label, by, _ in counted if k in parts[label]) for _, _, exact in counted for k in exact})
+    return pushed(new, pins, held if loose is None else loose)
+
+
+LEFT, RIGHT = "\0left edge", "\0right edge"        # stand-ins for the edges of a band among its nodes
+EDGE = ("edge",)                                    # the `why` of a rule that keeps a node inside them
+
+
+def edges(x):
+    """({edge, or node in an outermost column: its column}, the rules that keep every node of `x` between the edges)."""
+    low, high = min(x.values()), max(x.values())
+    at = {LEFT: low, RIGHT: high, **{n: c for n, c in x.items() if c in (low, high)}}
+    return at, [rule for n in sorted(x) for rule in ((LEFT, n, 0, EDGE), (n, RIGHT, 0, EDGE))]
+
+
+def edge_rules(x, part):
+    """Rules for `room`: `part` does not pass an edge of the columns `x` and does not take the last node away from one."""
+    at, out = edges(x)
+    for edge, rule in ((LEFT, lambda n: (n, LEFT, 0, EDGE)), (RIGHT, lambda n: (RIGHT, n, 0, EDGE))):
+        there = [n for n in at if n not in (LEFT, RIGHT) and at[n] == at[edge]]
+        out += map(rule, there) if part.issuperset(there) else ()
+    return at, out
+
+
 def apply(R, nodes, strands, x, need, enclosed, wanted, opts, warnings):
     """The columns `x` with each wanted switch (resolve's result) and what moves with it slid along. `enclosed`: the
     tracks inside each turnback, as the search left them. x is not changed. ColumnOffsetError when a switch has no run,
-    two switches named each move the other, or two numbers cannot both be had."""
+    two switches named each move the other, two numbers cannot both be had, or one cannot in the width it keeps."""
     parts, partners = {}, {}
-    for n, label, _ in wanted:
+    for n, label, *_ in wanted:
         parts[label], partners[label] = moving(R, nodes, strands, n, label)
         if partners[label]:
             warnings.append(f"column_offset: {' and '.join(called(nodes, strands, h) for h in partners[label])} "
                             f"move{'s' if len(partners[label]) == 1 else ''} along with switch {label}: the track between them "
                             "keeps its length")
-    for (n, one, _), (m, two, _) in itertools.combinations(wanted, 2):
+    for (n, one, *_), (m, two, *_) in itertools.combinations(wanted, 2):
         if m in parts[one] and n in parts[two]:
             raise ColumnOffsetError(f"column_offset for switch {one} and switch {two}: each moves the other with it, so "
                                     "name only one of them")
-    ladder, need = set(ladder_switches(nodes, opts, strands)), dict(need)
-    for sid, s in strands.items():          # a track that a switch slides along need not show how long it is
-        if sid not in R["diag"] and any((s["src"][0] in part) != (s["dst"][0] in part) for part in parts.values()):
-            need[sid] = run_cells(nodes, strands, R, sid, opts, ladder, long=False)[:3]
-    held = rules(R, nodes, strands, x, need, enclosed)
-    counted = [(label, by) for _, label, by in wanted if by not in ENDS]
-    new = dict(x)
-    for way in (1, -1):                     # the parts go along, and push what is in the way
-        for label, by in counted:
-            for k in parts[label] if by * way > 0 else ():
-                new[k] += by
-        new = cleared(new, way, held)
-    pins = {k: x[k] + sum(by for label, by in counted if k in parts[label]) for n, label, by in wanted if by not in ENDS
-            for k in (n, *partners[label])}
-    new, clash = pushed(new, pins, held)    # and each switch named stands where the numbers put it
+    ladder = set(ladder_switches(nodes, opts, strands))
+
+    def shorter(labels):
+        """The needs, where a track that a switch of `labels` slides along need not show how long it is."""
+        return {sid: run_cells(nodes, strands, R, sid, opts, ladder, long=False)[:3] if sid not in R["diag"] and
+                any((s["src"][0] in parts[k]) != (s["dst"][0] in parts[k]) for k in labels) else need[sid]
+                for sid, s in strands.items()}
+
+    counted = [(label, by, (n, *partners[label])) for n, label, by, _ in wanted if by not in ENDS]
+    keeping = {label for _, label, _, keep in wanted if keep}
+    held = rules(R, nodes, strands, x, shorter(parts.keys() - keeping), enclosed)
+    new, clash = slid(x, [c for c in counted if c[0] not in keeping], parts, held)
+    if keeping and not clash:               # all the numbers together, between the edges that the plain ones leave
+        fixed, between = edges(new)
+        held = rules(R, nodes, strands, x, shorter(parts), enclosed)
+        least = {sid: need[sid] if sid in R["diag"] else
+                 run_cells(nodes, strands, R, sid, opts, ladder, long=False, spare=False)[:3] for sid in strands}
+        loose = rules(R, nodes, strands, x, least, enclosed, stubs=False) + between
+        new, clash = slid(x, counted, parts, held, loose, fixed)
+        if clash and not fixed.keys().isdisjoint(clash[:2]):
+            raise ColumnOffsetError(too_wide(x, counted, parts, held, loose, fixed, clash, keeping))
     if clash:
         a, b, short = clash
-        names = [label for label, _ in counted if a in parts[label] or b in parts[label]]
+        names = [label for label, *_ in counted if a in parts[label] or b in parts[label]]
         raise ColumnOffsetError(f"column_offset for switch {' and switch '.join(names)}: {called(nodes, strands, a)} and "
                                 f"{called(nodes, strands, b)} would be {short:g} column{'s' * (short != 1)} too near "
                                 "each other for what is drawn between them")
-    to_end = [(ENDS[by], n, label) for n, label, by in wanted if by in ENDS]
+    if keeping:                             # a switch sent to an end has the room that is left now
+        held = rules(R, nodes, strands, new, shorter(parts), enclosed)
+    to_end = [(ENDS[by], n, label) for n, label, by, _ in wanted if by in ENDS]
     for way, n, label in sorted(to_end, key=lambda t: (-t[0], -t[0] * x[t[1]], t[2])):
-        free, why = room(new, parts[label], way, held)
+        at, more = edge_rules(new, parts[label]) if keeping else ({}, [])
+        free, why = room({**new, **at}, parts[label], way, held + more)
         side = "right" if way > 0 else "left"
         if free is None:
             raise ColumnOffsetError(f"column_offset for switch {label}: nothing stops it going {side}, so its run has no "
                                     "end there; give a number")
-        names = list(dict.fromkeys(track(nodes, strands, k) for k in why[3]))
-        if len(why[3]) == 1:
+        names = [] if why[3] == EDGE else list(dict.fromkeys(track(nodes, strands, k) for k in why[3]))
+        if not names:
+            stop = "the band would not keep its width"
+        elif len(why[3]) == 1:
             stop = f"{names[0]} cannot be drawn shorter"
         elif len(names) == 1:               # a siding: both its tracks join the same two switches
             stop = f"{names[0].replace('the track', 'the two tracks', 1)} would meet"
@@ -320,7 +391,27 @@ def apply(R, nodes, strands, x, need, enclosed, wanted, opts, warnings):
         warnings.append(f"column_offset: switch {label} is drawn {free:g} column{'s' * (free != 1)} further {side}, where "
                         f"{stop}" if free else
                         f"column_offset: switch {label} is as far {side} as it goes without the preference: {stop}")
-    return new
+    return {n: new[n] for n in x}
+
+
+def too_wide(x, counted, parts, held, loose, fixed, clash, keeping):
+    """The message for numbers that cannot be had in the width the band keeps, `clash` being pushed's: the switch, and
+    how far it can go when only one is at fault."""
+    k = next(n for n in clash[:2] if n not in fixed)
+    names = [label for label, *_ in counted if label in keeping and k in parts[label]]
+    who = f"column_offset for switch {' and switch '.join(names)}: "
+    short = ("the tracks between it and the edge of the band cannot be drawn shorter, and what stands at the edge stays "
+             "there (the plain number, without keep_width, may still fit)")
+    if len(names) > 1:
+        return f"{who}the band cannot keep its width when switch {names[-1]} moves by all of these: {short}"
+    by = next(by for label, by, _ in counted if label == names[0])
+    way = 1 if by > 0 else -1
+    most = next((i for i in range(abs(by) - 1, 0, -1)
+                 if not slid(x, [(label, i * way if label == names[0] else b, exact) for label, b, exact in counted],
+                             parts, held, loose, fixed)[1]), 0)
+    others = " with the other numbers as they are" if len(counted) > 1 else ""
+    return (f"{who}it cannot go {abs(by)} column{'s' * (abs(by) != 1)} further {'right' if way > 0 else 'left'} in the "
+            f"width the band keeps{others}{f', at most {most}' if most else ', nor any less' if abs(by) > 1 else ''}: {short}")
 
 
 def track(nodes, strands, k):
