@@ -79,7 +79,7 @@ claude plugin install schematic-maps@model-railroad-skills
 
 ## AnyRail editor (experimental)
 
-[`anyrail-editor`](plugins/anyrail-editor/README.md) lists native AnyRail layers and renames one in a new copy. Its track-writing experiments require exact reference files.
+[`anyrail-editor`](plugins/anyrail-editor/README.md) lists and renames layers and saves or applies visibility presets. Its Python scenery recipe reads and edits corners on individual surfaces and lines. Track experiments require exact reference files.
 
 ```
 claude plugin install anyrail-editor@model-railroad-skills
