@@ -32,7 +32,6 @@ T number in a plan graph read with a parts list (`plan --parts`).
 """
 import bisect
 import collections
-import itertools
 import math
 import re
 import struct
@@ -40,7 +39,7 @@ import sys
 from pathlib import Path
 
 from .pieces import bezier_geometry, wrap_deg
-from .plan_reader import PlanError
+from .plan_reader import PlanError, pair_legs
 
 SNAP_CM = 0.15          # two ends this close (in plan) are on one spot
 JOIN_CM = 0.25          # two ends facing each other this close are joined too: AnyRail joins ends 0.19 cm apart
@@ -316,8 +315,9 @@ def runs(parts, links):
 def level_cuts(parts, links, cut_z) -> list[dict]:
     """The switch-to-switch runs that climb through height `cut_z` (a helix between two levels), once each:
     {low: (part, end), high: (part, end), low_cm, high_cm, low_ends, high_ends}, the run's length on each side of the
-    cut, low the side below it, and the end points of the switch on each side. A run crosses the cut inside one of its flex pieces; the share of that piece on each side is taken in
-    proportion to its height, as a piece's grade is even along it."""
+    cut, low the side below it, and the end points of the switch on each side. A run crosses the cut inside one of its
+    flex pieces; the share of that piece on each side is taken in proportion to its height, as a piece's grade is even
+    along it."""
     nbr = {}
     for a, ka, b, kb in links:
         nbr[(a, ka)], nbr[(b, kb)] = (b, kb), (a, ka)
@@ -366,14 +366,7 @@ def check_graph(graph, name="the graph"):
 def _leg_of_end(node, ends, k):
     """The leg (A, B or C) of a graph's switch that end `k` of its part is: the way of pairing the part's three ends
     with the legs' directions that turns them least."""
-    ways = [node["dirs"][p] for p in "ABC"]
-
-    def turned(order):          # the switch's centre is midway between its points and its straight end
-        a, b = ends[order[0]], ends[order[1]]
-        cx, cy = (a["x"] + b["x"]) / 2, (a["y"] + b["y"]) / 2
-        return sum(abs(wrap_deg(math.degrees(math.atan2(ends[i]["y"] - cy, ends[i]["x"] - cx) - math.atan2(w[1], w[0]))))
-                   for i, w in zip(order, ways))
-    return "ABC"[min(itertools.permutations(range(3)), key=turned).index(k)]
+    return "ABC"[pair_legs([node["dirs"][p] for p in "ABC"], ends)[1].index(k)]
 
 
 def add_cut_stubs(graph, cuts, cut_z):

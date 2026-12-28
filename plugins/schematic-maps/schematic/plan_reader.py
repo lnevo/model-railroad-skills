@@ -27,16 +27,18 @@ far were made at; the notes say which scale was used.
 """
 import bisect
 import collections
+import itertools
 import math
+import statistics
 import xml.etree.ElementTree as ET
 
 PX_PER_CM = 12 / 2.54     # the exports read so far: 12 px per inch of plan (within 0.5 % of the fitted scale)
 NEAR_CM = 5.0           # two free track ends this close that face each other are one track the plan did not snap
 NEAR_ANGLE = 30         # degrees: each end's direction of travel must point at the other end within this
 SCALE_AXES_TOLERANCE = 0.03     # largest relative difference between the x and y scale fitted against the parts
-SCALE_SEARCH_LIMIT = 0.10       # a scale guessed this close to PX_PER_CM is searched at PX_PER_CM itself
 MATCH_CM = 4.0          # a switch this close to a plan part, once the scale is fitted, lines up with it
-GOOD_MATCH = 0.8        # when this share of the switches lines up, no other scale is tried
+MATCH_REACH_CM = 5.0    # a switch takes its part's number from no farther off than this (real ones lie within 2 cm)
+COINCIDE_CM = 1.5       # parts this much alike in distance from a switch lie over each other: their legs decide
 MIN_MATCHED = 0.5       # fewer than this share lining up is no match: stop
 PAIR_ANGLE = 1.5        # degrees: two switches on the export and two parts may be the same pair when they lie this alike
 PAIR_BIN = 0.02         # the scales such pairs give are counted in steps of this ratio
@@ -85,16 +87,44 @@ def uniform_scale(matched):
     return s
 
 
+def part_centre(ends):
+    """Where the export puts a part's centre, from its end points {x, y}: a turnout's is midway along it, between the
+    two ends farthest apart (its points and a leg), other parts' is the mean of their ends."""
+    if len(ends) == 3:
+        ends = max(itertools.combinations(ends, 2), key=lambda ab: math.dist(*((e["x"], e["y"]) for e in ab)))
+    return sum(e["x"] for e in ends) / len(ends), sum(e["y"] for e in ends) / len(ends)
+
+
+def pair_legs(ways, ends):
+    """Pair a junction's leg directions `ways` with a part's end points so that they turn least from one another:
+    (degrees turned in all, the end's index for each leg). Directions only: the export draws its symbols shorter than
+    the parts are, so where its legs end says nothing."""
+    cx, cy = part_centre(ends)
+    lie = [math.degrees(math.atan2(e["y"] - cy, e["x"] - cx)) for e in ends]
+    want = [math.degrees(math.atan2(y, x)) for x, y in ways]
+    return min((sum(abs((lie[i] - w + 180) % 360 - 180) for i, w in zip(order, want)), order)
+               for order in itertools.permutations(range(len(ends)), len(want)))
+
+
 def match_at(mine, plan, seed):
     """Line up the export's switches `mine` [(node, x, y)] (px) with the plan's `plan` [(part, x, y, z)] (cm), looking
     at `seed` times the usual export size: ((x scale, x offset), (y scale, y offset), switches that line up, each with
     a part of its own), or None when too few do to fit a scale."""
     pts = [(x / PX_PER_CM / seed, y / PX_PER_CM / seed) for _, x, y in mine]
+    grid = collections.defaultdict(list)
+    for _, u, v, _ in plan:
+        grid[(math.floor(u / MATCH_CM), math.floor(v / MATCH_CM))].append((u, v))
+
+    def on_a_part(a, b):
+        gx, gy = math.floor(a / MATCH_CM), math.floor(b / MATCH_CM)
+        return any(math.hypot(a - u, b - v) < MATCH_CM for i in (gx - 1, gx, gx + 1) for j in (gy - 1, gy, gy + 1)
+                   for u, v in grid.get((i, j), ()))
+
     best = (-1, 0.0, 0.0)
     for x, y in pts[:6]:
         for _, u, v, _ in plan:
             ox, oy = x - u, y - v
-            hits = sum(min(math.hypot(a - ox - u2, b - oy - v2) for _, u2, v2, _ in plan) < MATCH_CM for a, b in pts)
+            hits = sum(on_a_part(a - ox, b - oy) for a, b in pts)
             if hits > best[0]:
                 best = (hits, ox, oy)
     fx, fy = (1.0, best[1]), (1.0, best[2])
@@ -129,39 +159,39 @@ def pair_scales(mine, plan):
     parts = [(u, v) for _, u, v, _ in plan]
     known = sorted((lie(*ab), d) for d, a, b in apart(parts) for ab in ((a, b), (b, a)))
     angles = [a for a, _ in known]
-    votes = collections.Counter()
+    votes = collections.defaultdict(list)
     for d, a, b in sorted(apart([(x / PX_PER_CM, y / PX_PER_CM) for _, x, y in mine]), reverse=True)[:300]:
         at = lie(a, b)
         for turn in (-360, 0, 360):             # -180 and 180 degrees are one way to lie
             lo = bisect.bisect_left(angles, at + turn - PAIR_ANGLE)
             for _, e in known[lo:bisect.bisect_right(angles, at + turn + PAIR_ANGLE)]:
-                votes[round(math.log(d / e) / PAIR_BIN)] += 1
-    return [math.exp(k * PAIR_BIN) for k, _ in sorted(votes.items(), key=lambda kv: (-kv[1], kv[0]))[:5]]
+                votes[round(math.log(d / e) / PAIR_BIN)].append(d / e)
+    return [statistics.median(v) for _, v in sorted(votes.items(), key=lambda kv: (-len(kv[1]), kv[0]))[:5]]
 
 
 def best_match(mine, plan):
     """The scale at which most of the export's switches line up with the parts: (seed, x fit, y fit, how many), see
     match_at. The usual export size is tried first, then the size the spread of the two sets gives, then the sizes
-    pairs of switches give; loose parts the export does not show spoil the second, not the others."""
-    best, tried, most = None, set(), min(len(mine), len(plan))
+    pairs of switches give; loose parts the export does not show spoil the second, not the others. Only a scale at which
+    every switch lines up ends the search: evenly spaced switches line up in good part at a wrong one."""
+    best, tried, most = None, [], min(len(mine), len(plan))
 
-    def attempt(seed):
-        nonlocal best
-        seed = 1.0 if abs(seed - 1) < SCALE_SEARCH_LIMIT else seed
-        if seed in tried or (best and best[3] >= GOOD_MATCH * most):
-            return
-        tried.add(seed)
+    def seeds():
+        yield 1.0
+        a, b = spread([(x, y) for _, x, y in mine]) if mine else 0, spread([(u, v) for _, u, v, _ in plan])
+        if a > 0 and b > 0:
+            yield a / b / PX_PER_CM
+        yield from pair_scales(mine, plan)
+
+    for seed in seeds():
+        if any(abs(seed / s - 1) < 0.001 for s in tried):
+            continue
+        tried.append(seed)
         got = match_at(mine, plan, seed)
         if got and (best is None or got[2] > best[3]):
             best = (seed, *got)
-
-    attempt(1.0)
-    a, b = spread([(x, y) for _, x, y in mine]) if mine else 0, spread([(u, v) for _, u, v, _ in plan])
-    if a > 0 and b > 0:
-        attempt(a / b / PX_PER_CM)
-    if best is None or best[3] < GOOD_MATCH * most:
-        for seed in pair_scales(mine, plan):
-            attempt(seed)
+        if best and best[3] >= most:
+            break
     if best is None:
         raise PlanError("too few switches line up with parts.json to fit its scale; is it the same plan?")
     return best
@@ -447,7 +477,7 @@ def read(path, skip=None, parts=None, z_range=None, main_section="Mainline"):
         for i, p in enumerate(parts):
             e = [q for q in p["eps"] if abs(q["x"]) < 5000]
             if len(e) >= 3 and (z_range is None or z_range[0] <= max(q["z"] for q in e) <= z_range[1]):
-                plan.append((i, sum(q["x"] for q in e) / len(e), sum(q["y"] for q in e) / len(e), max(q["z"] for q in e)))
+                plan.append((i, *part_centre(e), max(q["z"] for q in e)))
         if not plan:
             raise PlanError("no switch parts in parts.json" + (f" within heights {z_range}" if z_range else ""))
         mine = [(n, *nodes[n]["xy"]) for n in order if "xover" not in nodes[n]]
@@ -465,18 +495,13 @@ def read(path, skip=None, parts=None, z_range=None, main_section="Mainline"):
         near_parts = {n: sorted((math.hypot(x - (sx * u + ox), y - (sy * v + oy)), i, z) for i, u, v, z in plan)
                       for n, x, y in mine}
 
-        def legs_off(n, i):
-            """How far, on average, the junction's leg ends on the export lie from the part's nearest end points."""
-            legs = "ABCD" if nodes[n]["kind"] == "dx" else "ABC"
-            at = [[c / PX_PER_CM / seed for c in pt(tos[n], leg)] for leg in legs]
-            ends = [(sx * q["x"] + ox, sy * q["y"] + oy) for q in parts[i]["eps"]]
-            return sum(min(math.dist(a, e) for e in ends) for a in at) / len(at)
-
         cand = []
-        for n, near in near_parts.items():      # parts lying over each other: the one whose legs lie as the junction's
-            close = [c for c in near if c[0] <= 10]
-            if len(close) > 1:
-                close.sort(key=lambda c: legs_off(n, c[1]))
+        for n, near in near_parts.items():
+            close = [c for c in near if c[0] <= MATCH_REACH_CM]
+            over = [c for c in close if c[0] <= close[0][0] + COINCIDE_CM]
+            if len(over) > 1:       # parts lying over each other (two levels): the one whose legs lie as the junction's
+                over.sort(key=lambda c: pair_legs(list(nodes[n]["dirs"].values()), parts[c[1]]["eps"])[0])
+                close = over + close[len(over):]
             cand += [(rank, dist, n, i, z) for rank, (dist, i, z) in enumerate(close)]
         used_n, used_i, hits, matched = set(), set(), 0, []
         for _, dist, n, i, z in sorted(cand):   # best fit first, then nearest; one plan part per junction

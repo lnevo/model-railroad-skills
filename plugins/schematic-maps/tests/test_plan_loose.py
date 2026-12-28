@@ -2,6 +2,7 @@
 share a switch, and switches with a leg that goes nowhere. All track here is made up."""
 import copy
 import json
+import math
 import re
 import tempfile
 import unittest
@@ -11,6 +12,7 @@ import helpers
 from schematic import anyplan as A
 from schematic import edits, layout, plan_reader
 from schematic.core import SchematicError, check_legs
+from plan_cuts_helpers import panel
 from test_anyplan import ends
 
 
@@ -78,6 +80,64 @@ class LooseParts(unittest.TestCase):
                               {"x": x, "y": y, "z": 40.0}]})
         g = plan_reader.read(str(helpers.folder() / "plan.xml"), None, parts)
         self.assertEqual((g["nodes"]["S1"]["label"], g["nodes"]["S1"]["z"]), ("T10", 0.0))
+
+
+def drawn(switches, k=1.0, symbol=1.5, deg=10, half=7.0):
+    """(export text, parts) of turnouts [(x, y, 1 or -1 for the way they face)], each leg run to its part's end. The
+    export draws a turnout as a symbol `symbol` cm from centre to leg, whatever the part's size, at `k` times the usual
+    size."""
+    turn, px = math.radians(deg), plan_reader.PX_PER_CM * k
+    out, parts = [], []
+    for n, (x, y, d) in enumerate(switches):
+        def leg(r, at=(x, y), d=d):
+            return {"A": (at[0] - d * r, at[1]), "B": (at[0] + d * r, at[1]),
+                    "C": (at[0] + d * r * math.cos(turn), at[1] + r * math.sin(turn))}
+        s, e = leg(symbol), leg(half)
+        out.append(f'<layoutturnout ident="S{n}" type="{"RH" if d > 0 else "LH"}_TURNOUT" blockname="T_0_Main" '
+                   f'xcen="{x * px}" ycen="{y * px}" xb="{s["B"][0] * px}" yb="{s["B"][1] * px}" '
+                   f'xc="{s["C"][0] * px}" yc="{s["C"][1] * px}"/>')
+        for p, (ex, ey) in e.items():
+            out.append(f'<positionablepoint ident="E{n}{p}" type="END_BUMPER" x="{ex * px}" y="{ey * px}" '
+                       f'connect1name="G{n}{p}"/>')
+            out.append(f'<tracksegment ident="G{n}{p}" blockname="T_0_Main" connect1name="S{n}" type1="TURNOUT_{p}" '
+                       f'connect2name="E{n}{p}" type2="POS_POINT"/>')
+        parts.append({"eps": [{"x": ex, "y": ey, "z": 0.0} for ex, ey in e.values()]})
+    return panel(*out), parts
+
+
+class DrawnSymbols(unittest.TestCase):
+    """The export's turnout symbols are shorter than the parts, and its size is whatever the user picked."""
+
+    def read(self, switches, loose=(), **how):
+        text, parts = drawn(switches, **how)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "plan.xml"
+            path.write_text(text)
+            return plan_reader.read(str(path), None, parts + drawn(loose)[1])
+
+    def assert_own_numbers(self, switches, **how):
+        g = self.read(switches, **how)
+        self.assertEqual(labels(g), {f"S{n}": f"T{n}" for n in range(len(switches))})
+        return g
+
+    def test_close_neighbours_keep_their_own_numbers(self):
+        far = [(0, 0, 1), (100, 40, 1), (230, 90, -1), (330, 10, 1), (420, 120, -1)]
+        for dx in (-8, -6.9, -3, 0, 3, 6.9, 8):
+            for ways in ((1, 1), (1, -1), (-1, 1), (-1, -1)):
+                with self.subTest(dx=dx, ways=ways):
+                    self.assert_own_numbers(far + [(600, 200, ways[0]), (600 + dx, 203.3, ways[1])])
+
+    def test_an_evenly_spaced_ladder_is_not_taken_at_half_its_size(self):
+        ladder = [(30 * i, 8 * i, 1) for i in range(8)]
+        loose = [(30 * i + 240, 8 * i + 64, 1) for i in range(8)]
+        g = self.assert_own_numbers(ladder + [(500, 10, 1), (620, 200, 1)], loose=loose, k=2)
+        self.assertTrue(any("2.000 times" in n for n in g["notes"]), g["notes"])
+
+    def test_a_big_plan_exported_a_little_off_the_usual_size(self):
+        big = [((i * 379) % 1500, (i * 611) % 700, 1) for i in range(50)]
+        for k in (0.92, 0.95, 1.05, 1.12):
+            with self.subTest(k=k):
+                self.assert_own_numbers(big, k=k)
 
 
 def part(i, *spec, cm=None, kind="track"):
