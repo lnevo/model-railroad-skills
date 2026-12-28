@@ -248,10 +248,10 @@ def turnout_point(t, leg):
     return 2 * cx - o[0], 2 * cy - o[1]
 
 
-def join_free_ends(nodes, edges, end_dir, level=lambda a, b: True):
+def join_free_ends(nodes, edges, end_dir, may=lambda a, b: True):
     """Join the track ends (in export px) that are one track drawn in two pieces: ends on one spot, then ends that
-    face each other across a small gap (`end_dir`: the way each end faces). `level(a, b)` says whether two ends are at
-    one height. Changes `nodes` and `edges`; returns how many pairs met and [{gap_px, xy}] of the gaps joined."""
+    face each other across a small gap (`end_dir`: the way each end faces). `may(a, b)` says whether two ends can be one
+    track. Changes `nodes` and `edges`; returns how many pairs met and [{gap_px, xy}] of the gaps joined."""
     def merge(a, b, gap=0.0):
         at = {n: next(e for e in edges if n in (e["u"], e["v"])) for n in (a, b)}
         ea, eb = at[a], at[b]
@@ -270,12 +270,12 @@ def join_free_ends(nodes, edges, end_dir, level=lambda a, b: True):
     for i, a in enumerate(ends):
         for b in ends[i + 1:]:
             if (a in nodes and b in nodes and math.dist(nodes[a]["xy"], nodes[b]["xy"]) < 1.5 * PX_PER_CM
-                    and level(a, b)):
+                    and may(a, b)):
                 joined += merge(a, b)
     joins = []
     free = [n for n, d in nodes.items() if d["kind"] == "end" and d.get("sub") != "cut" and end_dir.get(n)]
     near = sorted((math.dist(nodes[a]["xy"], nodes[b]["xy"]), a, b) for i, a in enumerate(free) for b in free[i + 1:]
-                  if math.dist(nodes[a]["xy"], nodes[b]["xy"]) <= NEAR_CM * PX_PER_CM and level(a, b))
+                  if math.dist(nodes[a]["xy"], nodes[b]["xy"]) <= NEAR_CM * PX_PER_CM and may(a, b))
 
     def toward(n, m):
         """Does the track at end n head at end m, within NEAR_ANGLE degrees?"""

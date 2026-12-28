@@ -38,12 +38,10 @@ def _place(xy_cm):
 
 
 def _key(kind, place, z, taken):
-    """A node key from its place; heights tell apart two junctions that lie over each other. No "-" (core reads
-    a three-way half's key as TO_3W<part>-<half>)."""
-    txt = lambda v: f"{v:.1f}".replace("-", "m")                                          # noqa: E731
-    key = f"{kind}{txt(place[0])}_{txt(place[1])}"
-    if key in taken:
-        key += f"z{txt(z)}"
+    """A node key from its place and height, so that what lies over it never changes it. No "-" (core reads a
+    three-way half's key as TO_3W<part>-<half>)."""
+    txt = lambda v: f"{round(v, CM_DIGITS) + 0.0:.1f}".replace("-", "m")                  # noqa: E731
+    key = f"{kind}{txt(place[0])}_{txt(place[1])}z{txt(z)}"
     if key in taken:
         raise PlanError(f"two track parts lie on one spot at one height, near {place} cm")
     taken.add(key)
@@ -164,31 +162,34 @@ def read(path, skip=None, z_range=None, main_section="Mainline", district_map=No
 
     used, walked, cut_at = set(), set(), {}     # cut_at: track end node -> the part that cuts the track there
 
-    def end_node(e, sub):
+    stem = {}                # free track end node -> the switch part its track comes from
+
+    def end_node(e, sub, part, stop=False):
         place = _place((e["x"], e["y"]))
         key = _key("END:", place, e["z"], taken)
         nodes[key] = dict(kind="end", sub=sub, label="", xy=list(px(e)))
-        end_dir[key], end_z[key] = _outward(e), e["z"]
+        if sub == "bumper" and not stop:        # a buffer stop ends the track for good: nothing joins it
+            end_dir[key], end_z[key], stem[key] = _outward(e), e["z"], part
         return key
 
     def walk(here):
         """From the end `here` = (part, end) through two-ended parts: (the other end's part and end index, or None at
-        a free end; the last end reached; the pieces passed)."""
+        a free end; the last end reached; the pieces passed; whether a buffer stop ends it)."""
         pieces = []
         while here in nbr:
             j, m = nbr[here]
             q = parts[j]
             if len(q["ends"]) == 1:
                 walked.add(j)
-                return None, q["ends"][0], pieces
+                return None, q["ends"][0], pieces, True
             if len(q["ends"]) != 2:
-                return (j, m), q["ends"][m], pieces
+                return (j, m), q["ends"][m], pieces, False
             if j in walked:
                 raise PlanError(f"the track at part {j} is reached twice: it loops without a switch")
             walked.add(j)
             pieces.append(q)
             here = (j, 1 - m)
-        return None, parts[here[0]]["ends"][here[1]], pieces
+        return None, parts[here[0]]["ends"][here[1]], pieces, False
 
     def add(u, up, v, vp, pieces, at_switches):
         where = collections.Counter(district(q) for q in pieces)
@@ -200,39 +201,49 @@ def read(path, skip=None, z_range=None, main_section="Mainline", district_map=No
     for (i, k), (u, up) in sorted(port.items(), key=lambda kv: (kv[1], kv[0])):
         if (i, k) in used:
             continue
-        other, last, pieces = walk((i, k))
+        other, last, pieces, stop = walk((i, k))
         used.add((i, k))
         if other in port:
             used.add(other)
             v, vp = port[other]
         elif other:                     # a crossing or slip: the track is cut there
-            v, vp = end_node(last, "cut"), "E"
-            end_dir.pop(v), end_z.pop(v)
+            v, vp = end_node(last, "cut", i), "E"
             cut_at[v] = other[0]
         else:
-            v, vp = end_node(last, "bumper"), "E"
+            v, vp = end_node(last, "bumper", i, stop), "E"
         add(u, up, v, vp, pieces, inside[(i, k)] + inside.get(other, 0.0))
 
-    joined, joins = join_free_ends(nodes, edges, end_dir,
-                                   lambda a, b: abs(end_z[a] - end_z[b]) < anyplan.JOIN_DZ_CM if a in end_z and b in end_z
-                                   else True)
+    def may_join(a, b):
+        """Two free ends that are one track drawn in two pieces: at one height, facing each other, and not two legs
+        of one switch."""
+        return (a in end_dir and b in end_dir and stem[a] != stem[b] and abs(end_z[a] - end_z[b]) < anyplan.JOIN_DZ_CM
+                and sum(x * y for x, y in zip(end_dir[a], end_dir[b])) < -math.cos(math.radians(45)))
+
+    joined, joins = join_free_ends(nodes, edges, end_dir, may_join)
     nodes, edges = filter_sections(nodes, edges, skip)
     if z_range:
         gone = {n for n, d in nodes.items() if d["kind"] != "end" and not z_range[0] <= d["z"] <= z_range[1]}
         edges = [e for e in edges if e["u"] not in gone and e["v"] not in gone]
         nodes = {n: d for n, d in nodes.items() if n not in gone}
     labels = {n: d["label"] for n, d in nodes.items() if d["kind"] != "end"}
+    if not labels:
+        why = [f"between {z_range[0]} and {z_range[1]} cm"] if z_range else []
+        why += [f"after the section filter {skip!r}"] if skip else []
+        why += [f"off the layers matching {list(leave_out)}"] if leave_out else []
+        raise PlanError(f"{path}: the plan has no switches {' '.join(why)}".rstrip())
     nodes, edges, dropped = keep_pieces(nodes, edges, skip, bool(skip or z_range or largest))
     for n in nodes:
         if n in labels:
             nodes[n]["label"] = labels[n]
 
-    # track no switch's run passes over: whole pieces with no switch
+    # track no switch's run passes over (a piece with no switch, or what lies beyond a crossing), by connected group
+    rest = [p for p in parts if len(p["ends"]) in (1, 2) and p["index"] not in walked]
+    among = {p["index"] for p in rest}
     bare = []
-    for group in anyplan.components(parts, links):
-        rest = [parts[i] for i in group if parts[i]["ends"]]
-        if rest and not any(len(q["ends"]) > 2 for q in rest):
-            bare.append(dict(cm=round(sum(q["cm"] or 0.0 for q in rest), 1), segments=len(rest)))
+    for group in anyplan.components(parts, [ln for ln in links if ln[0] in among and ln[2] in among]):
+        track = [parts[i] for i in group if i in among and len(parts[i]["ends"]) == 2]
+        if track:
+            bare.append(dict(cm=round(sum(q["cm"] or 0.0 for q in track), 1), segments=len(track)))
 
     for n, d in nodes.items():
         d["xy"] = [round(c, 2) for c in d["xy"]]
@@ -261,5 +272,5 @@ def read(path, skip=None, z_range=None, main_section="Mainline", district_map=No
     left = [] if (skip or z_range or largest) else sorted(bare, key=lambda p: -p["cm"])
     if left:
         out["left_out"] = left
-        notes += [f"left out: a piece with no switches, {p['cm']} cm of track" for p in left]
+        notes += [f"left out: a piece no switch leads to, {p['cm']} cm of track" for p in left]
     return out

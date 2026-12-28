@@ -92,14 +92,14 @@ class Graph(Folder):
 
     def test_junctions_are_keyed_by_place_and_labelled_by_part(self):
         g = self.read(leave_out=["Loose*", "Main*"])
-        self.assertEqual(self.switches(g), {"T0": "S110.0_100.0", "T2": "S160.0_100.0"})
-        d = g["nodes"]["S110.0_100.0"]
+        self.assertEqual(self.switches(g), {"T0": "S110.0_100.0z0.0", "T2": "S160.0_100.0z0.0"})
+        d = g["nodes"]["S110.0_100.0z0.0"]
         self.assertEqual((d["place"], d["z"], d["hand"], d["district"]), ([110.0, 100.0], 0.0, -1, "Lower A"))
         self.assertEqual([round(v, 3) for v in d["xy"]], [round(110 * PX_PER_CM, 2), round(100 * PX_PER_CM, 2)])
 
     def test_a_length_takes_half_the_way_to_each_switch_end(self):
         g = self.read(leave_out=["Loose*", "Main*"])
-        between = next(e for e in g["edges"] if {e["u"], e["v"]} == {"S110.0_100.0", "S160.0_100.0"})
+        between = next(e for e in g["edges"] if {e["u"], e["v"]} == {"S110.0_100.0z0.0", "S160.0_100.0z0.0"})
         self.assertEqual((between["up"], between["vp"], between["cm"]), ("B", "B", 40.0))       # 30 of flex, 5 and 5
 
     def test_a_buffer_stop_and_a_free_end_are_bumpers(self):
@@ -143,7 +143,7 @@ class Graph(Folder):
             (100.0, 100.0, WEST), (148.0, 100.0, EAST), (148.0, 105.0, EAST), (100.0, 105.0, WEST)))
         g = self.read()
         (node, d), = [(n, d) for n, d in g["nodes"].items() if d["kind"] == "dx"]
-        self.assertEqual((d["hand"], node), (1, "X124.0_102.5"))
+        self.assertEqual((d["hand"], node), (1, "X124.0_102.5z0.0"))
         at = {e["up"]: g["nodes"][e["v"]]["xy"] for e in g["edges"]}
         self.assertEqual({k: [round(c / PX_PER_CM) for c in v] for k, v in at.items()},
                          {"A": [100, 100], "B": [148, 100], "C": [148, 105], "D": [100, 105]})
@@ -154,6 +154,56 @@ class Graph(Folder):
         g = self.read()
         self.assertEqual([(c["part"], c["ends"]) for c in g["cuts"]], [("T7", 1)])
         self.assertIn("cut", [d.get("sub") for d in g["nodes"].values()])
+
+
+class Review(Folder):
+    base = (b"\x00" * 16 + layer(1, "A") + turnout(100.0, 100.0, 1)
+            + part((120.0, 100.0, WEST), (150.0, 100.0, EAST), flex=True))
+
+    def graph(self, data, **kw):
+        write(self.tmp, data)
+        return G.read(self.any, **kw)
+
+    def bumpers(self, g):
+        return [n for n, d in g["nodes"].items() if d["kind"] == "end"]
+
+    def test_track_beyond_a_crossing_is_listed_as_left_out(self):
+        g = self.graph(self.base + part((150.0, 100.0, WEST), (170.0, 100.0, EAST), (158.0, 92.0, 315.0),
+                                        (162.0, 108.0, 135.0))
+                       + part((170.0, 100.0, WEST), (470.0, 100.0, EAST), flex=True) + part((470.0, 100.0, WEST)))
+        self.assertEqual(g["left_out"], [dict(cm=300.0, segments=1)])
+
+    def test_a_layer_name_beyond_ascii_is_its_own_layer(self):
+        write(self.tmp, self.base + layer(5, "X").replace(text("X"), struct.pack("<Q", 7) + "Gäste1".encode())
+              + turnout(100.0, 300.0, 1))
+        self.assertEqual([p["layer"] for p in A.read(self.any)], ["A", "A", "Gäste1"])
+
+    def test_keys_of_stacked_junctions_do_not_depend_on_order_or_layers_left_out(self):
+        low = layer(1, "L") + turnout(100.0, 100.0, 1)
+        high = layer(5, "U") + turnout(100.0, 100.0, 1, z=20.0)
+        one = self.graph(b"\x00" * 16 + low + high)
+        two = self.graph(b"\x00" * 16 + high + low)
+        self.assertEqual(sorted(one["nodes"]), sorted(two["nodes"]))
+        self.assertLess(set(self.graph(b"\x00" * 16 + low + high, leave_out=["L"])["nodes"]), set(one["nodes"]))
+
+    def test_the_legs_of_a_small_turnout_are_not_joined(self):
+        out = math.radians(EAST + 13)
+        g = self.graph(b"\x00" * 16 + layer(1, "A") + part(
+            (100.0, 100.0, WEST), (111.0, 100.0, EAST), (110.8, 98.8, math.degrees(out))))
+        self.assertEqual((len(self.bumpers(g)), len(g["edges"])), (3, 3))
+
+    def test_a_buffer_stop_is_never_joined(self):
+        g = self.graph(b"\x00" * 16 + layer(1, "A") + turnout(50.0, 100.0, 1) + part((100.0, 100.0, WEST))
+                       + turnout(154.0, 100.0, -1) + part((104.0, 100.0, EAST))
+                       + part((70.0, 100.0, WEST), (100.0, 100.0, EAST), flex=True)
+                       + part((104.0, 100.0, WEST), (134.0, 100.0, EAST), flex=True))
+        self.assertNotIn("joins", g)
+        self.assertFalse(any({e["u"], e["v"]} <= {n for n, d in g["nodes"].items() if d["kind"] == "switch"}
+                             for e in g["edges"]))
+
+    def test_no_switch_in_the_height_range_is_said_so(self):
+        with self.assertRaisesRegex(PlanError, "no switches between 50 and 60 cm"):
+            self.graph(self.base, z_range=(50, 60))
 
 
 class Command(Folder):

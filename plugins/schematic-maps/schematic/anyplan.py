@@ -192,10 +192,14 @@ def _layers(d: bytes):
     out = []
     for m in LENGTH_RE.finditer(d):
         o = m.start()
-        name = _string(d, o, PRINTABLE, 1, MAX_NAME) if o >= 6 else None
-        if name is None or d[o - 5] != 0:
+        n = d[o]
+        if o < 6 or d[o - 5] != 0 or not 1 <= n <= MAX_NAME:
             continue
-        e = o + 8 + len(name)
+        # a layer's name is free text, unlike the codes: any letters (a byte that is not UTF-8 is shown as U+FFFD)
+        name = d[o + 8:o + 8 + n].decode("utf-8", "replace")
+        if not name.replace("\ufffd", "").isprintable():
+            continue
+        e = o + 8 + n
         if e + 16 <= len(d) and d[e + 3] == 0 and \
                 int.from_bytes(d[e + 4:e + 8], "little") == int.from_bytes(d[o - 4:o], "little") + 1:
             out.append((o, name))
