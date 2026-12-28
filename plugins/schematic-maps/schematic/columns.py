@@ -128,13 +128,10 @@ def run_cells(nodes, strands, R, sid, opts, ladder, long=True):
     return su, sv, max(1, su + sv + h) + sum(nodes[t]["kind"] == "dx" for t in (u, v)), tight
 
 
-def place(nodes, strands, R, enclosed, opts, extra=(), relaxed=None, check=False, quick=False):
-    """`relaxed`: None normally; a list when the first try did not settle, and then each diagonal's span is a least,
-    not an exact count, and a turnback that is enclosed by the one it encloses is let go (each noted in the list).
-    `check`: only test that the column rules can all hold (Unsettled when not) and return None, without spreading
-    the slack; the test is the same one a full placement makes first. `quick`: do not spread the slack either, but
-    return the least columns, each track that starts at an end drawn up to its switch: right, and fast, but not good
-    looking."""
+def rules_of_rows(nodes, strands, R, enclosed, opts, relaxed=None):
+    """(column rules, need, weight) that the rows `R` alone ask for. A rule (a, b, w) keeps b at least w columns right of
+    a; `need` is {strand: (slope at its left end, at its right end, least columns)}; `weight` says how the slack is
+    shared. `relaxed`: as `place` takes it."""
     nrow, diag = R["nrow"], R["diag"]
     ladder = set(rules.ladder_switches(nodes, opts, strands))
     cons, need, weight = [], {}, []
@@ -161,11 +158,11 @@ def place(nodes, strands, R, enclosed, opts, extra=(), relaxed=None, check=False
                     relaxed.append(note)
                 continue
             cons.append((n, t, 4 if nodes[n].get("sub") == "helix" else 1))     # room for the helix box
-    cons += list(extra)
-    fwd, back = collections.defaultdict(list), collections.defaultdict(list)
-    for u, v, w in cons:
-        fwd[u].append((v, w))
-        back[v].append((u, w))
+    return cons, need, weight
+
+
+def least_columns(nodes, cons):
+    """{node: column}: the least columns from 0 that keep every rule of `cons`; Unsettled when they cannot all hold."""
     x = {n: 0 for n in nodes}
     for _ in range(4 * len(nodes) + 10):
         changed = False
@@ -173,11 +170,60 @@ def place(nodes, strands, R, enclosed, opts, extra=(), relaxed=None, check=False
             if x[v] < x[u] + w:
                 x[v], changed = x[u] + w, True
         if not changed:
-            break
-    else:
-        raise Unsettled("columns: constraints do not settle")
-    if check:
+            return x
+    raise Unsettled("columns: constraints do not settle")
+
+
+def hold_most(nodes, cons, sure, rules_):
+    """(the rules kept, the least columns under them): `cons` and the rules `sure`, which must all hold (Unsettled when
+    not), then each of `rules_` in turn that can hold with those kept before it. Each rule moves only the nodes it
+    pushes, so this costs little more than one `least_columns`, and gives the same as one call of it for each rule."""
+    x = least_columns(nodes, [*cons, *sure])
+    kept, fwd = set(sure), collections.defaultdict(list)
+    for u, v, w in (*cons, *sure):
+        fwd[u].append((v, w))
+    for u, v, w in rules_:
+        moved = pushed(x, fwd, u, v, w)
+        if moved is not None:
+            x.update(moved)
+            fwd[u].append((v, w))
+            kept.add((u, v, w))
+    return kept, x
+
+
+def pushed(x, fwd, u, v, w):
+    """{node: column} of what moves when the rule (u, v, w) joins those of `fwd`, which `x` keeps; None when it cannot
+    hold with them, which is so exactly when it ends up pushing its own `u`."""
+    if x[v] >= x[u] + w:
+        return {}
+    if u == v:
         return None
+    new, todo = {v: x[u] + w}, collections.deque([v])
+    while todo:
+        k = todo.popleft()
+        for m, least in fwd[k]:
+            if new.get(m, x[m]) < new[k] + least:
+                if m == u:
+                    return None
+                new[m] = new[k] + least
+                todo.append(m)
+    return new
+
+
+def place(nodes, strands, R, enclosed, opts, extra=(), relaxed=None, quick=False, held=None):
+    """(column of every node, need). `extra`: column rules beside those of the rows (rules_of_rows).
+    `relaxed`: None normally; a list when the first try did not settle, and then each diagonal's span is a least,
+    not an exact count, and a turnback that is enclosed by the one it encloses is let go (each noted in the list).
+    `quick`: do not spread the slack, but return the least columns, each track that starts at an end drawn up to its
+    switch: right, and fast, but not good looking. `held`: (rules_of_rows' result, the least columns under it and
+    `extra`) when the caller has them."""
+    (cons, need, weight), x = held or (rules_of_rows(nodes, strands, R, enclosed, opts, relaxed), None)
+    cons = [*cons, *extra]
+    x = least_columns(nodes, cons) if x is None else dict(x)
+    fwd, back = collections.defaultdict(list), collections.defaultdict(list)
+    for u, v, w in cons:
+        fwd[u].append((v, w))
+        back[v].append((u, w))
     if quick:
         for n in sorted(nodes, key=lambda n: (-x[n], n)):
             if not back[n] and fwd[n]:
@@ -259,10 +305,16 @@ def descend_columns(start, items, push, cost, weight):
         terms[u].append(t)
         terms[v].append(t)
 
-    def part(xs, moved, t):
-        u, v, w, least = weight[t]
-        d = moved.get(v, xs[v]) - moved.get(u, xs[u])
-        return w * (d - least) ** 2 + 0.02 * d
+    def gain(xs, moved):
+        """The change in cost, term by term; a term whose two ends move alike does not change."""
+        change = 0.0
+        for t in {t for m in moved for t in terms.get(m, ())}:
+            u, v, w, least = weight[t]
+            was = xs[v] - xs[u]
+            d = moved.get(v, xs[v]) - moved.get(u, xs[u])
+            if d != was:
+                change += w * (d - least) ** 2 + 0.02 * d - w * (was - least) ** 2 - 0.02 * was
+        return change
 
     cur, best = dict(start), cost(start)
     moves = [(it, step) for it in items for step in (1, -1)]
@@ -272,9 +324,7 @@ def descend_columns(start, items, push, cost, weight):
         i = (i + 1) % len(moves)
         idle += 1
         moved = push(cur, it, step)
-        ts = {t for m in moved for t in terms.get(m, ())}
-        change = sum(part(cur, moved, t) - part(cur, {}, t) for t in ts)
-        if change >= -1e-9 + SURE:
+        if gain(cur, moved) >= -1e-9 + SURE:
             continue
         new = dict(cur)
         new.update(moved)
@@ -299,9 +349,12 @@ def spans(nodes, strands, R, x, need):
 def overlaps(nodes, strands, R, x, need, order):
     """Pairs of runs on the same row whose extents overlap."""
     rank = {s: i for i, s in enumerate(order)}
-    sp = spans(nodes, strands, R, x, need)
+    rows = collections.defaultdict(list)
+    for sid, (a, b) in spans(nodes, strands, R, x, need).items():
+        rows[R["srow"][sid]].append((sid, a, b))
     found = set()
-    for (s1, (a1, b1)), (s2, (a2, b2)) in itertools.combinations(sp.items(), 2):
-        if R["srow"][s1] == R["srow"][s2] and a1 < b2 and a2 < b1:
-            found.add((s1, s2) if rank[s1] < rank[s2] else (s2, s1))
+    for runs in rows.values():
+        for (s1, a1, b1), (s2, a2, b2) in itertools.combinations(runs, 2):
+            if a1 < b2 and a2 < b1:
+                found.add((s1, s2) if rank[s1] < rank[s2] else (s2, s1))
     return found

@@ -230,10 +230,10 @@ class FurtherOut(unittest.TestCase):
         self.assertTrue(layout.check(near))
         real = layout.crowded
 
-        def crowded(band, order):       # every fault-free drawing but the one without the key is given four
+        def crowded(band, order, known=None):       # every fault-free drawing but the one without the key is given four
             turned = drawn_side(band, "1") == sides.SIDES[wanted["1"]]
             return [("meet at one point", "t0", ((k, 0), (k, 0)), f"made up {k}", ((k, 0), (k, 0))) for k in range(4)] \
-                if turned and not layout.faults(band) else real(band, order)
+                if turned and not layout.faults(band) else real(band, order, known)
 
         with mock.patch.object(layout, "crowded", crowded):
             out = solve(g, switch_side=wanted)

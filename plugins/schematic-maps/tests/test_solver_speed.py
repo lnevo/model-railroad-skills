@@ -1,6 +1,7 @@
 """The faster solve gives the same drawings: the lean left-to-right graph in orient, the column search that prices a
-move from the nodes it moves, the feasibility-only column check, and the row flips that skip a search that cannot
+move from the nodes it moves, the column rules held one after the other, the faults looked for between near segments only, and the row flips that skip a search that cannot
 win."""
+import itertools
 import random
 import unittest
 from unittest import mock
@@ -72,29 +73,50 @@ class ColumnSearch(unittest.TestCase):
                 self.assertEqual(fast.svg(), plain.svg())
                 self.assertEqual(fast.log, plain.log)
 
-    def test_the_check_alone_fails_where_the_placement_fails(self):
-        calls = []
-        real = columns.place
-
-        def both(*a, check=False, **k):
+    def test_holding_one_rule_after_the_other_is_the_same_as_placing_with_each(self):
+        rng, dropped, held = random.Random(5), 0, 0
+        for _ in range(150):
+            nodes = list(range(rng.randint(3, 9)))
+            rule = lambda: (rng.choice(nodes), rng.choice(nodes), rng.randint(-4, 4))
+            cons = [(a, b, rng.randint(1, 4)) for a, b in zip(nodes, nodes[1:])]
+            sure, more = {rule() for _ in range(2)}, sorted({rule() for _ in range(12)})
             try:
-                real(*a, **k)
-                full = None
-            except columns.Unsettled as e:
-                full = str(e)
-            try:
-                got = real(*a, check=True, **k)
-                quick = None
-            except columns.Unsettled as e:
-                got, quick = None, str(e)
-            calls.append(check)
-            self.assertIsNone(got)
-            self.assertEqual(quick, full)
-            return real(*a, check=check, **k)
+                want = columns.least_columns(nodes, [*cons, *sure])
+            except columns.Unsettled:
+                with self.assertRaises(columns.Unsettled):
+                    columns.hold_most(nodes, cons, sure, more)
+                continue
+            kept = set(sure)
+            for r in more:
+                try:
+                    want = columns.least_columns(nodes, [*cons, *kept, r])
+                    kept.add(r)
+                except columns.Unsettled:
+                    dropped += 1
+            self.assertEqual(columns.hold_most(nodes, cons, sure, more), (kept, want))
+            held += 1
+        self.assertGreater(min(dropped, held), 20)
 
-        with mock.patch("schematic.layout.place", both):
-            sheet.solve([(helpers.graph(), "example")], helpers.data_with_signals(), True, True)
-        self.assertTrue(calls)
+
+class Faults(unittest.TestCase):
+    def test_looking_only_at_near_segments_misses_no_fault(self):
+        every = lambda segs: itertools.combinations(range(len(segs)), 2)
+        rng, found = random.Random(3), 0
+        for _ in range(60):
+            band = dict(strands={f"s{i}": dict(src=(i, "B"), dst=(rng.randint(0, 9), "A")) for i in range(10)})
+            drawn = {}
+            for k in band["strands"]:
+                pts = [(rng.randint(0, 12), rng.randint(0, 5))]
+                for _ in range(rng.randint(1, 3)):
+                    w, h = rng.randint(0, 4), rng.choice((-1, 0, 0, 1))
+                    pts.append((pts[-1][0] + (w if not h else 1), pts[-1][1] + h))
+                drawn[k] = pts
+            with mock.patch.object(layout, "paths", return_value=drawn):
+                near = layout.faults(band)
+                with mock.patch.object(layout, "near_pairs", every):
+                    self.assertEqual(near, layout.faults(band))
+            found += len(near)
+        self.assertGreater(found, 60)
 
 
 class BigBand(unittest.TestCase):

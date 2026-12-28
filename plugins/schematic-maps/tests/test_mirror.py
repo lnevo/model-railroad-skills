@@ -167,8 +167,8 @@ class WithTheOthers(unittest.TestCase):
     def test_a_clash_the_mirror_left_is_kept_and_not_doubled(self):
         real, seen = layout.crowded, []
 
-        def crowded(band, order):
-            out = real(band, order) + ([("meet at one point", "t0", ((0, 0), (0, 0)), "t1", ((0, 0), (0, 0)))]
+        def crowded(band, order, known=None):
+            out = real(band, order, known) + ([("meet at one point", "t0", ((0, 0), (0, 0)), "t1", ((0, 0), (0, 0)))]
                                        if "turn:t2" in band["nodes"] else [])
             seen.append(out)
             return out
@@ -177,6 +177,38 @@ class WithTheOthers(unittest.TestCase):
             for more in ({}, {"switch_side": {"31": other(solve(branches()), "31")}}):
                 out = solve(branches(), mirror={"10": "C"}, **more)
                 self.assertEqual([layout.pair_of(f) for f in out["crowded"]], [("meet at one point", "t0", "t1")])
+
+
+class HowFarItLooks(unittest.TestCase):
+    """The search for rows and columns: when it stops, and what it says when it could not try everything."""
+
+    def drawn(self, g, prefs, **patches):
+        """(where everything is, how many placements it took, the log)."""
+        log, real, calls = [], layout.placements, []
+        with mock.patch.multiple(layout, placements=lambda *a, **k: calls.append(1) or real(*a, **k), **patches):
+            out = layout.layout(g, dict(sheet.DEFAULTS, **prefs), log)
+        return where(out), len(calls), log
+
+    def test_a_declared_west_end_in_the_part_does_not_make_it_try_everything(self):
+        g = made_up(MAIN)
+        g["edges"][0]["names"] = ["West"]
+        prefs = {"mirror": {"4": "A"}, "left_end": "West"}
+        out, few, log = self.drawn(copy.deepcopy(g), prefs)
+        same, many, _ = self.drawn(g, prefs, ends_put_out=lambda *a: 0)
+        self.assertEqual(out, same)                         # the drawing the whole search ends with
+        self.assertLess(few * 2, many)
+        self.assertIn("goes past an end that a preference places", " ".join(log))
+        self.assertNotIn("arrangements of rows", " ".join(log))
+
+    def test_the_limit_is_said_only_when_it_left_a_fault(self):
+        g = handed("1A-e0 300,1B-2A 300,2B-3B 300,2C-e1 100,1C-3C 900,3A-e2 300", (1, 1, -1))
+        prefs = {"mirror": {"1": {"leg": "B", "to": "3"}}}
+        self.assertNotIn("arrangements of rows", " ".join(self.drawn(copy.deepcopy(g), prefs)[2]))      # all were tried
+        with mock.patch.object(mirror, "MOST_TRIED", 2):
+            log = " ".join(self.drawn(g, prefs)[2])
+            self.assertRegex(log, "mirror: the part beyond switch 1 was tried on the nearest 2 of [0-9]+ arrangements of rows")
+            clean = self.drawn(branches(), {"mirror": {"10": "C"}})[2]
+        self.assertNotIn("arrangements of rows", " ".join(clean))
 
 
 class SeenByTheRest(unittest.TestCase):

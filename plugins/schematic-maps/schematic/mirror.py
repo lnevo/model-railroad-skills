@@ -276,7 +276,7 @@ def border_rows(R, strands, border, shift, tail, slip):
 def rows_to_try(band, strands, part, border, tail):
     """The rows of the band with the part on each place it can take, from clear above the rest to clear below it, and
     with the tail (tail_of) on each of its own; the nearest first (the border tracks going up or down least, then the
-    smallest moves), MOST_TRIED at most (SHARE). `strands`: the mirrored ones."""
+    smallest moves), MOST_TRIED at most (SHARE), as (them, how many there are in all). `strands`: the mirrored ones."""
     R, old = band["R"], band["strands"]
     ends = {e["id"] + k for e, _, _ in border for k in ("", ".0", ".1")}
     inside, beyond_ = ({k for k, s in old.items() if k not in ends and {s["src"][0], s["dst"][0]} & of}
@@ -292,14 +292,16 @@ def rows_to_try(band, strands, part, border, tail):
             out.append((sum(cost for _, cost in pick), abs(shift) + abs(slip), shift, slip, len(out),
                         [ways for ways, _ in pick]))
     most = MOST_TRIED // (1 + sum(d["kind"] in JUNCTION for d in band["nodes"].values()) // SHARE)
+    tried = []
     for _, _, shift, slip, _, ways in sorted(out, key=lambda t: t[:5])[:most]:
         srow = {k: r + (shift if k in inside else slip if k in beyond_ else 0) for k, r in R["srow"].items() if k in strands}
         nrow = {k: r + (shift if k in part else slip if k in tail else 0) for k, r in R["nrow"].items()}
         for w in ways:
             srow.update(w)
         low = min(srow.values())
-        yield dict(R, srow={k: r - low for k, r in srow.items()}, nrow={k: r - low for k, r in nrow.items()},
-                   diag={k for k in R["diag"] if k in strands})
+        tried.append(dict(R, srow={k: r - low for k, r in srow.items()}, nrow={k: r - low for k, r in nrow.items()},
+                          diag={k for k in R["diag"] if k in strands}))
+    return tried, len(out)
 
 
 def left_to_right(nodes, strands, x, part, border):
