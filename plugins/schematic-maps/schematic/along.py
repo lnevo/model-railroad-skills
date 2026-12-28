@@ -430,23 +430,24 @@ def apply(R, nodes, strands, x, need, enclosed, wanted, opts, warnings, aligned=
 
 def in_line(R, nodes, strands, x, need, enclosed, opts, ladder, short, still, lined, parts, aligned):
     """apply's columns `x` with the switches of `lined`, in slid's form, moved for `align_column`; those of `still`, the
-    numbers `x` was made with, stay unless they move along. No track need show how long it is. NoRoom when it does not fit."""
+    numbers `x` was made with, stay unless they move along. No track need show how long it is, and a stub only its own need,
+    from the start: nothing is pushed for room that it need not have in the end. NoRoom when it does not fit."""
     box = max(1, math.ceil(4 * opts["cell"] / aligned["cell"]))
     opts = dict(opts, cell=aligned["cell"])             # a name takes fewer columns where they are drawn wider
-    held, loose = (rules(R, nodes, strands, x, {
-        sid: need[sid] if sid in R["diag"] else run_cells(nodes, strands, R, sid, opts, ladder, long=False, spare=spare)[:3]
-        for sid in strands}, enclosed, stubs=spare, short=short, box=box) for spare in (True, False))
+    held = rules(R, nodes, strands, x, {
+        sid: need[sid] if sid in R["diag"] else run_cells(nodes, strands, R, sid, opts, ladder, long=False, spare=False)[:3]
+        for sid in strands}, enclosed, stubs=False, short=short, box=box)
     fixed, between = edges(x)
     low, high = fixed[LEFT], fixed[RIGHT]
     fixed = {k: c - aligned["grow"][0] if c == low else c + aligned["grow"][1] for k, c in fixed.items()
              if k not in aligned["free"]}
     counted = lined + [(label, 0, exact) for label, _, exact in still]
-    new, clash = slid(x, counted, parts, held, loose + between, fixed)
+    new, clash = slid(x, counted, parts, held, held + between, fixed)
     if clash:
         raise NoRoom(too_near(nodes, strands, counted, parts, clash) if fixed.keys().isdisjoint(clash[:2]) else
                      "the band has no more room", *clash, fixed)
     exact = {k for _, _, some in counted for k in some}.union(*(parts[label] for label, *_ in lined))
-    return stacked(nodes, x, new, {**{k: new[k] for k in exact}, **fixed}, loose + between)
+    return stacked(nodes, x, new, {**{k: new[k] for k in exact}, **fixed}, held + between)
 
 
 def too_near(nodes, strands, counted, parts, clash):

@@ -27,13 +27,14 @@ refused.
 import math
 
 from . import along
-from .columns import refs, strand_names
-from .core import SchematicError
+from .columns import refs
+from .core import SchematicError, tidy
 from .offsets import switches_named
 
 IDLE = 8                # how many times the bands are gone over with no switch nearer its place before that is given up
 WIDEST = 200            # columns: a band is not made wider than by this,
 APART = 30              # nor than by this only to part two switches
+AT = "_align_at"         # in an input's options: {label: {switch it names there: how to name that one alone, or None}}
 NEAR = 0.1              # drawing units: closer than the page can show, as it is written with one decimal
 
 
@@ -70,47 +71,79 @@ def read(opts):
     return out
 
 
-def named(g, label):
-    """The switches of `g`, an input's graph or a laid out band, that `label` names: as offsets.switches_named, or, as the
-    plan overrides name one (edits.by_label), "35@39", the 35 that a track joins to switch 39, or "35@East Lead", the 35
-    that a track of that name leaves: the halves of a crossover share one number."""
+def find(g, label):
+    """The switches of `g`, an input's prepared graph, that `label` names: as offsets.switches_named, or, as the plan
+    overrides name one (edits.by_label), "35@39", the 35 that a track joins to switch 39, or "35@East Lead", the 35 that a
+    track of that name leaves, the name as in the plan or as drawn: the halves of a crossover share one number."""
     nodes = g["nodes"]
     hits = switches_named(nodes, label)
     if hits or "@" not in label:
         return hits
     number, other = label.split("@", 1)
-    mine, near = switches_named(nodes, number), {n for n, d in nodes.items() if d["kind"] != "end" and other in refs(nodes, n)}
-    by_track = [n for n in mine if any(n in ends and other.upper() in names for ends, names in tracks(g))]
-    by_other = [n for n in mine if any(n in ends and near & (set(ends) - {n}) for ends, _ in tracks(g))]
+    ends = lambda n: [e for e in g["edges"] if n in (e["u"], e["v"])]
+    near = {n for n, d in nodes.items() if d["kind"] != "end" and other in refs(nodes, n)}
+    mine = switches_named(nodes, number)
+    by_track = [n for n in mine if any(other.upper() in track_names(e) for e in ends(n))]
+    by_other = [n for n in mine if any(near & ({e["u"], e["v"]} - {n}) for e in ends(n))]
     if by_track and by_other and set(by_track) != set(by_other):
         raise AlignError(f"align_column: {label} reads two ways: {other} is a track name and a switch joined to {number}, and "
                          "they answer different switches; name the switch another way")
     return by_track or by_other
 
 
-def tracks(g):
-    """[((switch or end, switch or end), its names in capitals)] of a graph or a band."""
-    if "strands" in g:
-        return [(tuple(s["ends"]), strand_names(s)) for s in g["strands"].values()]
-    return [((e["u"], e["v"]), {name.upper() for name in e["names"]}) for e in g["edges"]]
+def track_names(e):
+    """What a label may call the track `e` of a graph, in capitals: each of its names, whole, by the parts of a joined
+    "A / B" one, and as it is drawn (core.tidy)."""
+    names = [*e["names"], *tidy(e["names"])]
+    return {part.upper() for name in names for part in (name, *name.split(" / "))}
+
+
+def form(g, label, n):
+    """How a label can name switch `n` alone, of those that `label` names: by a switch or a named track it is joined to."""
+    number, tracks = label if switches_named(g["nodes"], label) else label.split("@", 1)[0], []
+    for e in g["edges"]:
+        if n in (e["u"], e["v"]):
+            other = g["nodes"][e["v"] if e["u"] == n else e["u"]]
+            tracks += [(0, str(other["label"]))] if other["kind"] != "end" and other.get("label") else []
+            tracks += [(1, name) for name in tidy(e["names"])]
+    for _, other in sorted(tracks):
+        try:
+            if find(g, f"{number}@{other}") == [n]:
+                return f"{number}@{other}"
+        except AlignError:
+            pass
+    return None
+
+
+def named(g, label, opts):
+    """The switches of `g`, a graph or a band cut or laid out from an input's, that `label` names. check has looked the
+    label up on the whole prepared graph: a band may have lost what an "@" one goes by, a track's second name or a switch
+    on another level."""
+    if AT in opts:
+        return [n for n in opts[AT].get(label, ()) if n in g["nodes"]]
+    return switches_named(g["nodes"], label)
 
 
 def on_band(g, opts):
     """The `align_column` keys that name a switch of `g` (a graph or a band), in label order."""
-    return [label for label in sorted(read(opts)) if named(g, label)]
+    return [label for label in sorted(read(opts)) if named(g, label, opts)]
 
 
 def check(prepared, optlist, names):
     """Before any layout: stop on a misshapen value, a key that no input giving it has a switch for (one given for the
     whole sheet reaches every input), a value no input has, two keys for one switch, and a switch that `column_offset`
-    names too. `prepared` is each input's graph and `names` its name."""
+    names too. `prepared` is each input's graph and `names` its name. What each label names is left in the options (AT)."""
+    labels = {label for opts in optlist for key, (to, _) in read(opts).items() for label in (key, to)}
+    for g, opts in zip(prepared, optlist) if labels else ():
+        found = {label: find(g, label) for label in labels}
+        opts[AT] = {label: {n: form(g, label, n) if len(hits) > 1 else None for n in hits} for label, hits in found.items()}
     given, found = {}, set()
     for g, opts, name in zip(prepared, optlist, names):
         seen = {}
         slid = {n: k for k in along.read(opts) for n in switches_named(g["nodes"], k)}
         for label, (to, _) in read(opts).items():
             given.setdefault(label, name)
-            for n in named(g, label):
+            for n in named(g, label, opts):
                 found.add(label)
                 if seen.setdefault(n, label) != label:
                     raise AlignError(f"{name}: align_column names switch {label} and switch {seen[n]}, which are the same "
@@ -118,7 +151,7 @@ def check(prepared, optlist, names):
                 if n in slid:
                     raise AlignError(f"{name}: align_column and column_offset both say where switch {label} goes along "
                                      "its run: keep one")
-            if not any(named(other, to) for other in prepared):
+            if not any(named(other, to, o) for other, o in zip(prepared, optlist)):
                 raise AlignError(f"{name}: align_column for switch {label} names switch {to}, which no input of the sheet "
                                  "has (a switch number, as drawn; a double crossover cannot be named)")
     for label, name in given.items():
@@ -127,18 +160,14 @@ def check(prepared, optlist, names):
                              "as drawn; a double crossover cannot be named)")
 
 
-def one_of(band, title, label, what):
+def one_of(band, title, label, what, opts):
     """The one switch of a band that `label` names."""
-    hits = named(band, label)
+    hits = named(band, label, opts)
     if len(hits) > 1:
-        ways = []
-        for n in hits:              # how each could be named: by a switch that only it is joined to
-            near = sorted({str(band["nodes"][m].get("label") or "") for ends, _ in tracks(band) if n in ends for m in ends
-                           if m not in hits and band["nodes"][m]["kind"] == "switch"} - {""})
-            ways += [way for way in (f"{label}@{other}" for other in near) if named(band, way) == [n]][:1]
+        forms = [f for f in (opts.get(AT, {}).get(label, {}).get(n) for n in hits) if f]
         raise AlignError(f"{what}: {len(hits)} switches of {title} have the number {label} (the halves of a crossover "
                          "share one); say which by a switch or a named track it is joined to, as "
-                         + (" or ".join(ways) or f"{label}@39 or {label}@East Lead"))
+                         + (" or ".join(forms) or "20@30 or 20@East Lead"))
     return hits[0]
 
 
@@ -150,31 +179,35 @@ def resolve(bands, log, undrawn=()):
     called = lambda title, on: on is None or on in (title, (title.split() or [""])[0])
     for i, (title, band, opts) in enumerate(bands):
         for label, (to, on) in sorted(read(opts).items()):
-            if not named(band, label):
+            if not named(band, label, opts):
                 continue
             who = f"align_column for switch {label}"
-            n = one_of(band, title, label, who)
+            n = one_of(band, title, label, who, opts)
             there = [j for j in range(len(bands)) if called(titles[j], on)]
             lost = on is not None and any(called(t, on) for t in undrawn)
             if not there and not lost:
                 raise AlignError(f"{who}: there is no band {on} to find switch {to} on (bands: {', '.join(titles)})")
-            hits = [j for j in there if named(bands[j][1], to)]
+            hits = [j for j in there if named(bands[j][1], to, bands[j][2])]
             others = [j for j in hits if j != i]
             if not others and hits:
-                if any(named(b, label) for j, (_, b, o) in enumerate(bands) if j != i and label in read(o)):
+                if any(named(b, label, o) for j, (_, b, o) in enumerate(bands) if j != i and label in read(o)):
                     continue            # the key is for the switch of that number on another band
                 raise AlignError(f"{who}: switch {to} is on the same band, {title}; name a switch of another band (within "
                                  "a band, column_offset moves a switch along)")
             if not others:
-                if on is not None and not lost and any(named(b, to) for _, b, _ in bands):
+                if on is not None and not lost and any(named(b, to, o) for _, b, o in bands):
                     raise AlignError(f"{who}: {on} has no switch {to}")
                 log(i, f"align_column: switch {label} is not lined up with switch {to}, which is on a piece that was not drawn")
                 continue
+            if len({titles[j] for j in others}) < len(others):
+                raise AlignError(f"{who}: {len(others)} bands have a switch {to}, and more than one of them is titled "
+                                 f"{next(t for t in titles if sum(titles[j] == t for j in others) > 1)}, so \"band\" cannot say "
+                                 "which; give each input a title of its own (level_title)")
             if len(others) > 1:
                 raise AlignError(f"{who}: {' and '.join(titles[j] for j in others)} each have a switch {to}; say which, as "
                                  f"{{\"{label}\": {{\"switch\": \"{to}\", \"band\": \"{titles[others[0]]}\"}}}}")
             j = others[0]
-            out[i, n] = (label, (j, one_of(bands[j][1], titles[j], to, who)), to)
+            out[i, n] = (label, (j, one_of(bands[j][1], titles[j], to, who, bands[j][2])), to)
     for start in sorted(out):
         ring, at = [start], out[start][1]
         while at in out and at not in ring:
@@ -212,6 +245,15 @@ class Slide:
         self.ends = dict.fromkeys(self.pairs, 0)            # what the switches sent to an end move each by
 
     def error(self, e, nodes):
+        """AlignError for along's `e`, naming the switches of `nodes` it is about. `column_offset` is mentioned for a
+        switch it slides only."""
+        said = str(e)
+        about, _, rest = said.partition(": ")
+        if about.startswith("column_offset for "):
+            about = about[len("column_offset for "):].split(" and ")
+            nodes = [n for n in nodes if f"switch {self.pairs[n][0]}" in about] or nodes
+            slid = [f"switch {label}" for _, label, *_ in self.stash["wanted"] if f"switch {label}" in about]
+            e = f"with column_offset for {' and '.join(slid)}, {rest}" if slid else rest
         text = " and ".join(f"switch {self.pairs[n][0]} (to line up with switch {self.pairs[n][2]})" for n in nodes
                             if n in self.pairs)
         return AlignError(f"align_column for {text or ' and '.join(f'switch {p[0]}' for p in self.pairs.values())}: {e}")

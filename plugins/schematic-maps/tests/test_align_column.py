@@ -162,14 +162,24 @@ class OnlyWhatMust(unittest.TestCase):
 
     def test_the_rest_holds_its_column_and_spare_columns_are_used(self):
         for page in (None, {"equal_width": True}):
-            for value, want in (({"1": "13"}, {"1": 2, "2": 2, "e1": 2, "e2": 2}),
-                                ({"2": "12"}, {"2": 4, "e2": 4, "3": 1, "e3": 1}),
+            for value, want in (({"1": "13"}, {"1": 2, "2": 2, "e1": 2, "e2": 1}),
+                                ({"2": "12"}, {"2": 4, "e2": 4, "3": 1}),
                                 ({"3": "14"}, {"3": 4, "e3": 4, "4": 1}),
                                 ({"2": "11"}, {"2": -3, "e2": -3, "1": -2, "e1": -3})):
                 with self.subTest(page=page, value=value):
                     by, wider, s = self.moved(value, page)
                     self.assertEqual((by, wider), (want, 0))
                     self.assertNotIn("nudge", band_of(s, "Lower"))
+
+    def test_nothing_is_pushed_to_keep_a_spurs_length(self):
+        up = ("11B-e1 300,11C-e2 600,12B-11A 1500,12C-e3 200,13B-12A 1500,13C-e4 1500,14A-13A 50,14B-15B 900,14C-16A 50,"
+              "16B-15C 1500,16C-e5 900,17A-15A 200,17C-e6 300,17B-e7 600")
+        low = ("1A-e1 1500,1C-e2 600,2A-1B 50,2C-e3 200,3A-2B 900,3B-4B 900,3C-4C 50,5B-4A 50,5C-e4 900,5A-e5 300")
+        graphs = {"upper": made_up(up), "lower": made_up(low)}
+        a, s = drawn(graphs), lined({"3": "15"}, graphs=graphs)
+        a, b = where(band_of(a, "Lower")), where(band_of(s, "Lower"))
+        self.assertEqual({n: b[n][0] - a[n][0] for n in "12345"}, {"1": 0, "2": -3, "3": -5, "4": 0, "5": 0})
+        self.assertEqual(s.faults()["Lower level"], [])
 
     def test_the_band_gets_wider_only_by_what_is_missing(self):
         by, wider, s = self.moved({"4": "11"})
@@ -233,6 +243,46 @@ class Halves(unittest.TestCase):
         with self.assertRaisesRegex(align.AlignError, "2 switches of Lower level have the number 1 .* as 1@3 or 1@4"):
             lined({"1": "13"}, graphs=self.graphs())
 
+    def both_ways(self, graphs, label, n, **lower):
+        """`label` names node `n` of the lower input as a key and as a value."""
+        s = drawn(graphs, {"lower": dict(lower, align_column={label: "13"})})
+        self.assertEqual([a[:2] for _, b, _ in s.bands for a in b.get("aligned", ())], [(n, label)])
+        s = drawn(graphs, {"lower": lower, "upper": {"align_column": {"13": label}}})
+        self.assertEqual([a[3:] for _, b, _ in s.bands for a in b.get("aligned", ())], [(n, label)])
+        self.assertFalse(any("not drawn" in line for line in s.log), s.log)
+
+    def test_a_name_that_the_band_no_longer_has(self):
+        for names, label in ((["Track 7"], "1@Track 7"), (["Track 7"], "1@7"), (["S-9", "S-9 East"], "1@S-9 East"),
+                             (["Lead", "Mid", "Far"], "1@Mid"), (["A / B"], "1@A"), (["A / B"], "1@A / B")):
+            graphs = self.graphs()
+            next(e for e in graphs["lower"]["edges"] if {e["u"], e["v"]} == {"1", "e0"})["names"] = names
+            with self.subTest(names=names, label=label):
+                self.both_ways(graphs, label, "1")
+
+    def test_the_middle_name_of_a_turnback(self):
+        g = made_up("1A-e0 300,2B-e1 300,1C-2C 30,1B-3B 900,2A-4A 900,3C-4C 30,3A-5A 900,4B-e3 300,5B-6A 900,5C-6B 900,6C-e9 300")
+        next(e for e in g["edges"] if {e["u"], e["v"]} == {"5", "6"})["names"] = ["Lead", "Mid", "Far"]
+        self.both_ways({"upper": made_up(UPPER), "lower": g}, "5@Mid", "5")
+
+    def test_a_neighbour_on_another_level(self):
+        graphs = self.graphs()
+        for n, d in graphs["lower"]["nodes"].items():
+            if d["kind"] != "end":
+                d["z"] = 10 if n == "3" else 0
+        levels = {"bands": [{"name": "Low", "below": 5}, {"name": "High", "below": 99}]}
+        for label, n in (("1@3", "1"), ("1@4", "2")):
+            self.both_ways(graphs, label, n, levels=levels)
+        with self.assertRaisesRegex(align.AlignError, "2 switches of Low have the number 1 .* as 1@3 or 1@4"):
+            lined({"1": "13"}, graphs=graphs, levels=levels)
+
+    def test_a_name_on_both_halves_does_not_become_one_of_them(self):
+        g = self.graphs()
+        for e in g["lower"]["edges"]:
+            if {e["u"], e["v"]} in ({"1", "e0"}, {"2", "e1"}):
+                e["names"] = ["S-9", "S-9 East"] if "e0" in (e["u"], e["v"]) else ["S-9 East"]
+        with self.assertRaisesRegex(align.AlignError, "2 switches of Lower level have the number 1@S-9 East .* as 1@3 or 1@4"):
+            lined({"1@S-9 East": "13"}, graphs=g)
+
     def test_what_names_none_or_reads_two_ways(self):
         for label in ("1@99", "1@West Lead", "9@3"):
             with self.assertRaisesRegex(align.AlignError, f"names switch {label}, which this input does not have"):
@@ -256,6 +306,13 @@ class OtherBand(unittest.TestCase):
             x = [b["x"] for t, b, _ in s.bands]
             self.assertEqual(x[1], x[2])            # neither of the others moved
             self.assertEqual(band_of(s, "Upper")["aligned"][0][2], "Third level")
+
+    def test_two_bands_of_one_title(self):
+        graphs = {"upper": made_up(UPPER), "lower": branches(), "third": branches()}
+        same = {"level_title": "Yard"}
+        with self.assertRaisesRegex(align.AlignError, 'switch 13: 2 bands have a switch 20, and more than one of them is titled '
+                                                      'Yard, so "band" cannot say which; give each input a title'):
+            drawn(graphs, {"upper": {"align_column": {"13": "20"}}, "lower": same, "third": same})
 
     def test_a_key_that_is_the_same_number_as_its_value(self):
         graphs = {"upper": branches(), "lower": made_up("20A-e0 900,20B-e1 300,20C-e2 300")}
@@ -451,6 +508,15 @@ class Stops(unittest.TestCase):
             self.stops({"20": "12"}, r"align_column for switch 20 \(to line up with switch 12\): .*no run")
         self.stops({"10": "12", "30": "11"}, r"switch 10 \(to line up with switch 12\) and switch 30 \(to line up with "
                                              r"switch 11\): .* too near each other")
+
+    def test_the_message_mentions_column_offset_only_when_it_is_used(self):
+        with self.assertRaises(align.AlignError) as e:
+            lined({"10": "12", "30": "11"})
+        self.assertNotIn("column_offset", str(e.exception))
+        graphs = {"upper": made_up(LINE), "lower": made_up(SPURS)}
+        with self.assertRaisesRegex(align.AlignError, r"^align_column for switch 2 \(to line up with switch 14\): with column_offset "
+                                                      r"for switch 3, .* too near each other"):
+            lined({"2": "14"}, graphs=graphs, column_offset={"3": 2})
 
     def test_one_that_stays_as_far_off_however_far_it_slides(self):
         page = {"band_align": {"Upper": "right", "Lower": "right"}}
