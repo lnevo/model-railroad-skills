@@ -248,6 +248,88 @@ def turnout_point(t, leg):
     return 2 * cx - o[0], 2 * cy - o[1]
 
 
+def join_free_ends(nodes, edges, end_dir, level=lambda a, b: True):
+    """Join the track ends (in export px) that are one track drawn in two pieces: ends on one spot, then ends that
+    face each other across a small gap (`end_dir`: the way each end faces). `level(a, b)` says whether two ends are at
+    one height. Changes `nodes` and `edges`; returns how many pairs met and [{gap_px, xy}] of the gaps joined."""
+    def merge(a, b, gap=0.0):
+        at = {n: next(e for e in edges if n in (e["u"], e["v"])) for n in (a, b)}
+        ea, eb = at[a], at[b]
+        if ea is eb:            # one track with both ends free and meeting: a loop with no switch, left as it is
+            return False
+        for e, n in ((ea, a), (eb, b)):
+            if e["u"] == n:
+                e.update(u=e["v"], up=e["vp"], v=e["u"], vp=e["up"])
+        edges.remove(eb)
+        ea.update(v=eb["u"], vp=eb["up"], cm=ea["cm"] + eb["cm"] + gap, hidden=ea["hidden"] or eb["hidden"])
+        del nodes[a], nodes[b]
+        return True
+
+    ends = [n for n, d in nodes.items() if d["kind"] == "end" and d.get("sub") != "cut"]
+    joined = 0
+    for i, a in enumerate(ends):
+        for b in ends[i + 1:]:
+            if (a in nodes and b in nodes and math.dist(nodes[a]["xy"], nodes[b]["xy"]) < 1.5 * PX_PER_CM
+                    and level(a, b)):
+                joined += merge(a, b)
+    joins = []
+    free = [n for n, d in nodes.items() if d["kind"] == "end" and d.get("sub") != "cut" and end_dir.get(n)]
+    near = sorted((math.dist(nodes[a]["xy"], nodes[b]["xy"]), a, b) for i, a in enumerate(free) for b in free[i + 1:]
+                  if math.dist(nodes[a]["xy"], nodes[b]["xy"]) <= NEAR_CM * PX_PER_CM and level(a, b))
+
+    def toward(n, m):
+        """Does the track at end n head at end m, within NEAR_ANGLE degrees?"""
+        d = unit(nodes[m]["xy"][0] - nodes[n]["xy"][0], nodes[m]["xy"][1] - nodes[n]["xy"][1])
+        return end_dir[n][0] * d[0] + end_dir[n][1] * d[1] >= math.cos(math.radians(NEAR_ANGLE))
+
+    for gap, a, b in near:
+        if a in nodes and b in nodes and toward(a, b) and toward(b, a):
+            xy = [round(c, 1) for c in nodes[a]["xy"]]
+            if merge(a, b, gap):
+                joins.append(dict(gap_px=gap, xy=xy))
+    return joined, joins
+
+
+def filter_sections(nodes, edges, skip):
+    """"+Name" keeps only the sections whose name contains Name; "Name" leaves them out."""
+    if not skip:
+        return nodes, edges
+    only, text = skip.startswith("+"), skip.lstrip("+")
+    drop = {n for n, d in nodes.items() if d["kind"] != "end" and (text in d.get("district", "")) != only}
+    edges = [e for e in edges if e["u"] not in drop and e["v"] not in drop and (text in e["district"]) == only]
+    return {n: d for n, d in nodes.items() if n not in drop}, edges
+
+
+def keep_pieces(nodes, edges, skip, filtered):
+    """Every connected piece with a switch and some track, only the largest of them after a filter; the switches
+    are numbered top to bottom. Returns nodes, edges and the switch counts of the pieces a filter dropped."""
+    parent = {n: n for n in nodes}
+
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    for e in edges:
+        parent[find(e["u"])] = find(e["v"])
+    size = collections.Counter(find(n) for n, d in nodes.items() if d["kind"] != "end")
+    if not size:
+        raise PlanError(f"no switches left after the section filter {skip!r}" if skip else "the export has no switches")
+    keep = {g for g in size if any(find(e["u"]) == g for e in edges)}       # every piece with a switch and some track
+    dropped = []
+    if filtered and len(keep) > 1:     # a filtered read keeps the largest piece: the rest is the filter's cut
+        big = max(keep, key=lambda g: size[g])
+        dropped = sorted((size[g] for g in keep if g != big), reverse=True)
+        keep = {big}
+    nodes = {n: d for n, d in nodes.items() if find(n) in keep}
+    edges = [e for e in edges if e["u"] in nodes]
+    order = sorted((n for n, d in nodes.items() if d["kind"] != "end"), key=lambda n: (nodes[n]["xy"][1], nodes[n]["xy"][0]))
+    for i, n in enumerate(order, 1):
+        nodes[n]["label"] = str(i)
+    return nodes, edges, dropped
+
+
 def read(path, skip=None, parts=None, z_range=None, main_section="Mainline"):
     """The track graph of an AnyRail export; `parts` is the parts list (see above), not a file name."""
     panel = ET.parse(path).getroot().find("LayoutEditor")
@@ -427,67 +509,10 @@ def read(path, skip=None, parts=None, z_range=None, main_section="Mainline"):
             edges.append(dict(u=start[0], up=start[1], v=v, vp=vp, names=[], cm=px, link=False,
                               main=main_section in district, district=district, hidden=dashed))
 
-    # two track ends on the same spot are one track drawn in two pieces: join them
-    ends = [n for n, d in nodes.items() if d["kind"] == "end" and d.get("sub") != "cut"]
-    joined = 0
-    for i, a in enumerate(ends):
-        for b in ends[i + 1:]:
-            if a in nodes and b in nodes and math.dist(nodes[a]["xy"], nodes[b]["xy"]) < 1.5 * PX_PER_CM:
-                ea = next(e for e in edges if e["v"] == a)
-                eb = next(e for e in edges if e["v"] == b)
-                edges.remove(eb)
-                ea.update(v=eb["u"], vp=eb["up"], cm=ea["cm"] + eb["cm"], hidden=ea["hidden"] or eb["hidden"])
-                del nodes[a], nodes[b]
-                joined += 1
-    # two free ends that face each other across a small gap are one track the plan did not quite snap: join them too
-    joins = []
-    free = [n for n, d in nodes.items() if d["kind"] == "end" and d.get("sub") != "cut" and end_dir.get(n)]
-    near = sorted((math.dist(nodes[a]["xy"], nodes[b]["xy"]), a, b) for i, a in enumerate(free) for b in free[i + 1:]
-                  if math.dist(nodes[a]["xy"], nodes[b]["xy"]) <= NEAR_CM * PX_PER_CM)      # at the usual export size
-
-    def toward(n, m):
-        """Does the track at end n head at end m, within NEAR_ANGLE degrees?"""
-        d = unit(nodes[m]["xy"][0] - nodes[n]["xy"][0], nodes[m]["xy"][1] - nodes[n]["xy"][1])
-        return end_dir[n][0] * d[0] + end_dir[n][1] * d[1] >= math.cos(math.radians(NEAR_ANGLE))
-
-    for gap, a, b in near:
-        if a in nodes and b in nodes and toward(a, b) and toward(b, a):
-            ea = next(e for e in edges if e["v"] == a)
-            eb = next(e for e in edges if e["v"] == b)
-            edges.remove(eb)
-            ea.update(v=eb["u"], vp=eb["up"], cm=ea["cm"] + eb["cm"] + gap, hidden=ea["hidden"] or eb["hidden"])
-            joins.append(dict(gap_px=gap, xy=[round(c, 1) for c in nodes[a]["xy"]]))
-            del nodes[a], nodes[b]
-    only = bool(skip) and skip.startswith("+")       # "+Name" keeps only those sections; "Name" leaves them out
-    if skip:
-        text = skip.lstrip("+")
-        drop = {n for n, d in nodes.items() if d["kind"] != "end" and (text in d.get("district", "")) != only}
-        edges = [e for e in edges if e["u"] not in drop and e["v"] not in drop and (text in e["district"]) == only]
-        nodes = {n: d for n, d in nodes.items() if n not in drop}
-    parent = {n: n for n in nodes}
-
-    def find(x):
-        while parent[x] != x:
-            parent[x] = parent[parent[x]]
-            x = parent[x]
-        return x
-
-    for e in edges:
-        parent[find(e["u"])] = find(e["v"])
-    size = collections.Counter(find(n) for n, d in nodes.items() if d["kind"] != "end")
-    if not size:
-        raise PlanError(f"no switches left after the section filter {skip!r}" if skip else "the export has no switches")
-    keep = {g for g in size if any(find(e["u"]) == g for e in edges)}       # every piece with a switch and some track
-    dropped = []
-    if (skip or z_range) and len(keep) > 1:     # a filtered read keeps the largest piece: the rest is the filter's cut
-        big = max(keep, key=lambda g: size[g])
-        dropped = sorted((size[g] for g in keep if g != big), reverse=True)
-        keep = {big}
-    nodes = {n: d for n, d in nodes.items() if find(n) in keep}
-    edges = [e for e in edges if e["u"] in nodes]
-    order = sorted((n for n, d in nodes.items() if d["kind"] != "end"), key=lambda n: (nodes[n]["xy"][1], nodes[n]["xy"][0]))
-    for i, n in enumerate(order, 1):
-        nodes[n]["label"] = str(i)
+    joined, joins = join_free_ends(nodes, edges, end_dir)
+    nodes, edges = filter_sections(nodes, edges, skip)
+    nodes, edges, dropped = keep_pieces(nodes, edges, skip, bool(skip or z_range))
+    order = sorted((n for n, d in nodes.items() if d["kind"] != "end"), key=lambda n: int(nodes[n]["label"]))
     notes = [f"joined {joined} pairs of track ends that met"]
     px_per_cm = PX_PER_CM
     if parts:           # label junctions with the plan's part numbers and heights

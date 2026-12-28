@@ -17,6 +17,7 @@ The command uses only the Python 3.11+ standard library. No fonts are read: text
 ```
 schematic plan plan.xml graph.json --parts parts.json
 schematic pieces plan.xml [--json pieces.json] [--px-per-cm X]                every track piece, told by its geometry
+schematic plan plan.any graph.json [--section +Name] [--district-map map.json] [--leave-out "Loose*"]   no export needed
 schematic anyplan plan.any [--report] [--parts parts.json] [--cut Z --stubs lower.json upper.json]   the .any read directly
 schematic signals tables.xml graph.json NAME NAME.signals.json --data DIR --numbers numbers.csv --lengths lengths.csv
 schematic draw sheet.svg --data DIR graph.json:NAME
@@ -70,6 +71,15 @@ Solving a sheet is the slow part of every command. `SCHEMATIC_CACHE=<folder>` ke
 Results on AnyRail's 38 example layouts, with credits and every sheet: [`docs/anyrail-examples`](docs/anyrail-examples/README.md).
 
 Since 0.1.53 the solve draws the same sheets faster than 0.1.52 did: the column search prices a move from the tracks it moves, a clearance rule is tested without spreading the columns, the row search stops one sweep after its last gain and skips a leg it cannot win with, and the turnback search drops a set of runs that cannot face round its loops before trying it. A big band (100 switches or more, or 20 or more independent loops) gets a lighter search, logged as a warning: only its 3 cheapest orientations that settle are laid out, the row search tries its other starts in the first round only, and a switch tried with its other leg level re-solves only the rows next to it. Smaller bands are drawn as before.
+
+Since 0.1.69 `schematic plan` reads the `.any` plan file itself, so no JMRI export is needed: `schematic plan plan.any graph.json`, with `--section` and `--z-range` as for an export. The graph has the same shape, with these differences.
+
+- A junction is keyed by its place (`S110.0_100.0`: a turnout midway between its points and straight end, a double crossover at its centre, in cm), which its node also holds as `place`. A key lasts from save to save while the switch is not moved. Edge ids `e0`, `e1`, ... follow the order of those keys, so adding or removing a track renumbers the ones after it. The label `T<n>` is the part's place in the file, as with `--parts`, and AnyRail changes it on every save.
+- A district is the part's **layer** name: AnyRail's section names, which the export gives, are not read from the file. `--district-map map.json` names districts from layers with shell wildcards, `{"Lower*": "Staging", "Main*": "Mainline"}`, the first match winning; `--section` and `--main-section` then read those names. Layers it does not name keep their own, and the notes list them.
+- `--leave-out "Loose*"` (repeatable) takes the track on matching layers out; every `T<n>` stays. A pattern that matches no layer stops. `--largest` keeps only the largest connected piece. `anyplan` takes `--leave-out` too, for the report and the stubs.
+- Lengths are the pieces' own, plus at each switch half the way from its centre to that end of it, which is what the export's half-size switch symbols leave to its track. A curved piece the export draws as an arc is measured along the arc here and along its chord from an export, so a run of curves can be a few percent longer.
+- Hidden track is not read, and a three-way is read as the two halves the export makes of it. A diamond or slip cuts the track, as with an export. A part with four ends in two parallel pairs is read as a double crossover, and the notes name it: a single crossover looks the same from its ends.
+- The report's fault lines (steep pieces, switches that are not level, near misses) name each part's layer.
 
 Since 0.1.68 two facts about the plan can be stated in ways that outlast a save of it (both in the plan overrides, layer 1).
 

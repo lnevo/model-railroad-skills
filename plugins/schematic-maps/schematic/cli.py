@@ -1,6 +1,8 @@
 """The `schematic` command: read a plan, a panel and the layer files; draw, check and fingerprint a sheet.
 
     python3 -m schematic plan EXPORT.xml OUT.json [--section +Name] [--parts parts.json] [--z-range LO HI]
+    python3 -m schematic plan PLAN.any OUT.json [--section +Name] [--z-range LO HI] [--district-map MAP.json]
+                             [--leave-out LAYER ...] [--largest]                          the .any alone, no export
     python3 -m schematic pieces EXPORT.xml [--px-per-cm X] [--json OUT.json]   every track piece by its geometry
     python3 -m schematic anyplan PLAN.any [--report] [--parts parts.json] [--cut Z --stubs GRAPH.json ...]   the .any read directly
     python3 -m schematic panel TABLES.xml OUT.json [--numbers numbers.csv] [--lengths lengths.csv]
@@ -21,7 +23,7 @@ import re
 import sys
 from pathlib import Path
 
-from . import (anyplan, cats, detail, le, fingerprint, label_check, layers, panel_reader, pieces, plan_reader, report,
+from . import (any_graph, anyplan, cats, detail, le, fingerprint, label_check, layers, panel_reader, pieces, plan_reader, report,
                sheet, signal_reader)
 from .core import SchematicError
 from .plan_reader import PlanError
@@ -51,13 +53,17 @@ def run(argv=None):
     ap = argparse.ArgumentParser(prog="schematic", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    p = sub.add_parser("plan", help="AnyRail's JMRI export to a track graph")
-    p.add_argument("export")
+    p = sub.add_parser("plan", help="AnyRail's JMRI export, or the .any plan itself, to a track graph")
+    p.add_argument("export", help="the JMRI export (XML), or the plan file (.any)")
     p.add_argument("out")
     p.add_argument("--section", help='"+Name" keeps only sections named Name; "Name" leaves them out')
     p.add_argument("--parts", help="plan parts JSON, for switch numbers T<n> and heights")
     p.add_argument("--z-range", nargs=2, type=float, metavar=("LO", "HI"), help="use only parts in this height range")
     p.add_argument("--main-section", default="Mainline", help="section name that marks main track")
+    p.add_argument("--district-map", metavar="JSON", help=".any only: layer pattern to district name")
+    p.add_argument("--leave-out", action="append", default=[], metavar="LAYER",
+                   help=".any only: leave out the track on layers matching this (wildcards; repeat)")
+    p.add_argument("--largest", action="store_true", help=".any only: keep only the largest connected piece")
 
     p = sub.add_parser("pieces", help="every track piece in AnyRail's JMRI export, told by its geometry")
     p.add_argument("export")
@@ -68,6 +74,8 @@ def run(argv=None):
     p = sub.add_parser("anyplan", help="an AnyRail .any plan read directly: report, parts list, level cut stubs")
     p.add_argument("plan", help="the AnyRail .any file")
     p.add_argument("--parts", help="write the parts list `plan --parts` reads (JSON) here")
+    p.add_argument("--leave-out", action="append", default=[], metavar="LAYER",
+                   help="leave out the track on layers matching this, in the report and the stubs (repeat)")
     p.add_argument("--report", action="store_true", help="print levels, track ends, grades and likely faults")
     p.add_argument("--cut", type=float, metavar="Z",
                    help="the height (cm) that parts two levels' graphs; with --stubs, give each the track up to it")
@@ -157,8 +165,17 @@ def run(argv=None):
     a = ap.parse_args(argv)
     try:
         if a.cmd == "plan":
-            parts = json.load(open(a.parts)) if a.parts else None
-            g = plan_reader.read(a.export, a.section, parts, tuple(a.z_range) if a.z_range else None, a.main_section)
+            z_range = tuple(a.z_range) if a.z_range else None
+            if Path(a.export).suffix.lower() == ".any":
+                if a.parts:
+                    raise SchematicError("--parts goes with an XML export; a .any file holds its own parts")
+                dm = any_graph.read_district_map(a.district_map) if a.district_map else None
+                g = any_graph.read(a.export, a.section, z_range, a.main_section, dm, a.leave_out, a.largest)
+            else:
+                if a.district_map or a.leave_out or a.largest:
+                    raise SchematicError("--district-map, --leave-out and --largest go with a .any plan, not an export")
+                parts = json.load(open(a.parts)) if a.parts else None
+                g = plan_reader.read(a.export, a.section, parts, z_range, a.main_section)
             json.dump(g, open(a.out, "w"), indent=1)
             print("\n".join(g["notes"]))
             for c in g.get("cuts", []):
@@ -183,6 +200,10 @@ def run(argv=None):
             if (a.cut is None) != (not a.stubs):
                 raise SchematicError("--cut and --stubs go together")
             plan = anyplan.read(a.plan)
+            if a.leave_out:
+                if a.parts:
+                    raise SchematicError("--parts writes every part; it does not take --leave-out")
+                plan = anyplan.leave_out(plan, a.leave_out)
             graphs = {}
             for g in a.stubs or ():                 # every graph read and given its stubs before any file is written
                 try:
