@@ -188,7 +188,7 @@ def check_border(band, label, border, opts, kept):
                 raise MirrorError(who + f"{between} is named in turnbacks, but the mirrored part is reached straight on: "
                                   "drop one of the two")
             continue
-        for hint in opts.get("shorten", ()):
+        for hint in opts.get("shorten") or ():
             if hint_applies("shorten", hint, e["id"], strands[e["id"]], nodes):
                 raise MirrorError(who + f"{between} is named in shorten, but it is drawn as a turnback to reach the "
                                   "mirrored part, which cannot be short: drop one of the two")
