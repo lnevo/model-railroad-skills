@@ -4,6 +4,8 @@ Works on the finished SVG, so it judges what the reader sees, whatever placed th
 SVG transforms of every group (translate, scale, rotate with or without a centre, matrix), so lettering
 inside a turned or scaled group is judged where it ends up.
 
+A text the drawing marks IN_FRAME (a helix tag over or under its coil, and its words) must also stand inside the page frame.
+
 Text boxes are measured with the bundled font metrics (metrics.py) and the text's letter-spacing; a box
 runs from the cap height above the baseline to a small margin below it. Lines are the drawn path segments
 widened by half their stroke. One fault per pair, naming both items.
@@ -17,6 +19,7 @@ import xml.etree.ElementTree as ET
 
 from .metrics import text_width as _width
 
+IN_FRAME = 'class="in-frame"'         # an SVG text with this must also stand clear of the page frame
 NS = "{http://www.w3.org/2000/svg}"
 CAP, BELOW, PAD = 0.72, 0.06, 0.6                  # cap height and margin below the baseline (em); clearance (px)
 
@@ -95,6 +98,10 @@ def walk(el, tf, out):
     elif tag == "rect" and el.get("fill", "none") != "none":       # a filled box (helix box, title block) is a symbol
         x, y = float(el.get("x", 0)), float(el.get("y", 0))
         out["shapes"].append(("box", box(x, y, x + float(el.get("width")), y + float(el.get("height")))))
+    elif tag == "rect":
+        x, y, half = float(el.get("x", 0)), float(el.get("y", 0)), float(el.get("stroke-width", 1)) / 2
+        out.setdefault("frames", []).append(box(x + half, y + half, x + float(el.get("width")) - half,
+                                                y + float(el.get("height")) - half))
     elif tag == "text":
         size = float(el.get("font-size", 10))
         spacing = float(el.get("letter-spacing", 0))
@@ -104,6 +111,8 @@ def walk(el, tf, out):
         a = el.get("text-anchor", "start")
         x0 = x - (w / 2 if a == "middle" else w if a == "end" else 0)
         out["texts"].append((txt, box(x0, y - CAP * size, x0 + w, y + BELOW * size)))
+        if el.get("class") == "in-frame":
+            out.setdefault("framed", []).append(out["texts"][-1])
     for c in el:
         walk(c, tf, out)
 
@@ -165,6 +174,9 @@ def check(svg):
         for u, ub in T[i + 1:]:
             if boxes_overlap(box, ub, PAD):
                 faults.append(("label", t, u, box))
+    for t, box in out.get("framed", ()):
+        if any(box[0] < f[0] or box[1] < f[1] or box[2] > f[2] or box[3] > f[3] for f in out.get("frames", ())):
+            faults.append(("frame", t, "the page frame", box))
     return faults, len(T)
 
 
