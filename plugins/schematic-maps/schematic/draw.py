@@ -4,7 +4,7 @@ import datetime
 import math
 from xml.sax.saxutils import escape
 
-from . import capacity, direction, fold, labels, mileposts, stations
+from . import capacity, direction, fold, labels, mileposts, stations, tags
 from .core import SchematicError, dedupe, dx_tracks, helix_order, legs, other_end, shown_name  # noqa: F401
 from .layout import paths
 
@@ -156,6 +156,11 @@ def _draw_milepost(svg, label, x, y, xy, text, size):
     label(xy[0], xy[1], text, size, anchor=xy[2])
 
 
+# The baseline of a helix tag over or under its coil, from the track. The coil with its line reaches 9.8 units from the
+# track; the tag stands just beyond it, close enough to clear the coil of a track on the next row (28 units off) too.
+COIL_TAG = {"above": -10.9, "below": 17.9}
+
+
 def draw_band(band, title, opts, top, left):
     cell, rowh = opts["cell"], opts["rowh"]
     cell = opts.get("band_cell", {}).get(band_key(title), cell)      # a band can be stretched along its length
@@ -293,7 +298,9 @@ def draw_band(band, title, opts, top, left):
             dirx = 1 if d["ins"] else -1
             style = opts.get("helix_style", "box")
             tag = ""
-            if d.get("sub") == "helix":         # the same letter for the same track on every level
+            if d.get(tags.TAG):                 # `helix_tags` or `helix_tag_side`: written on the end by tags.py
+                tag = d[tags.TAG]
+            elif d.get("sub") == "helix":       # the same letter for the same track on every level
                 tracks = opts.get("helix_tracks") or helix_order(
                     {strands[q]["name"] for q in strands for e_ in (strands[q]["src"][0], strands[q]["dst"][0])
                      if nodes[e_].get("sub") == "helix"}, opts)
@@ -307,8 +314,15 @@ def draw_band(band, title, opts, top, left):
                 for k in range(3):
                     svg.append(f'<ellipse cx="{xe + (7 + 7 * k) * dirx:.1f}" cy="{ye:.1f}" rx="6" ry="9" stroke-width="1.6"/>')
                 P.box((min(xe + dirx, xe + 27 * dirx), ye - 10, max(xe + dirx, xe + 27 * dirx), ye + 10))
-                label(xe + 34 * dirx, ye + 3.5, tag, 10, anchor="start" if dirx == 1 else "end", weight="bold")
-                label(xe + 50 * dirx, ye + 3, "HELIX TO " + d.get("to", "").upper(), 6.5,
+                side = d.get(tags.SIDE, "beside")
+                words = 34                      # where the words start: right after the coil, or after a tag beside it
+                if side == "beside":
+                    label(xe + 34 * dirx, ye + 3.5, tag, 10, anchor="start" if dirx == 1 else "end", weight="bold")
+                    words = max(50, 37 + labels.text_width(tag, 10, "bold", 0.0)) if d.get(tags.TAG) else 50
+                else:                           # over or under the coil's middle, as the reader sees it on a turned band too;
+                    dy = COIL_TAG[side]         # `label` turns the baseline of a 10 unit text to 7 - dy
+                    label(xe + 14 * dirx, ye + (7 - dy if turned else dy), tag, 10, weight="bold")
+                label(xe + words * dirx, ye + 3, "HELIX TO " + d.get("to", "").upper(), 6.5,
                       anchor="start" if dirx == 1 else "end")
             elif d.get("sub") == "helix" and style == "letters":    # a lettered connector, like the rise
                 svg.append(f'<circle cx="{xe + 9 * dirx:.1f}" cy="{ye:.1f}" r="8" stroke-width="1.4" fill="#fff"/>')

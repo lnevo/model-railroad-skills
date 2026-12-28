@@ -15,7 +15,7 @@ import pickle
 from pathlib import Path
 
 from . import (align, along, cache, columns, direction, draw, edits, layers, layout, mileposts, mirror, offsets, sides,
-               stations)
+               stations, tags)
 from .core import SchematicError, helix_order
 from .draw import DEFAULTS
 
@@ -131,7 +131,7 @@ def build_input(graph, name, opts, tracks, log, milepost=None, prepared=None):
                 ", ".join(sorted(g["nodes"][n].get("label") or n for n in conflicts)))
         if conflicts and line not in log:   # build_input runs again in each room round: say it once
             log.append(line)
-    out, skipped = [], set()
+    out, skipped, untagged = [], set(), {}
     layout.turnback_names(opts)         # its shape; check_turnbacks says whether some input has each track
     for title, sub in level_bands(g, opts, name):
         w = []
@@ -150,7 +150,9 @@ def build_input(graph, name, opts, tracks, log, milepost=None, prepared=None):
             log.append(f"{title}: not drawn, {e}" + "".join(
                 f"; its {key} for switch {', '.join(labels)} is not applied"
                 for key, labels in (("mirror", unmirrored), ("switch_side", unturned), ("row_offset", lost),
-                                    ("column_offset", unslid), ("align_column", unaligned)) if labels))
+                                    ("column_offset", unslid), ("align_column", unaligned)) if labels)
+                       + (f"; helix tag {', '.join(tags.on_band(sub))} is not shown on it" if tags.on_band(sub) else ""))
+            untagged.setdefault(draw.band_key(title), set()).update(tags.on_band(sub))
             skipped |= {str(d.get("label")) for d in sub["nodes"].values() if d["kind"] != "end" and d.get("label")}
             continue
         if milepost:
@@ -161,6 +163,7 @@ def build_input(graph, name, opts, tracks, log, milepost=None, prepared=None):
         if opts.get("facing_letters"):
             for n, letter in direction.letters(band["nodes"], band["rail"]).items():
                 band["nodes"][n]["facing"] = letter
+        tags.place(band, draw.band_key(title), opts)
         out.append((title, band, opts))
         log.append(layout.summary(title, band, w))
     for key, verb, label in ([("mirror", "names", k) for k in mirror.read(opts)]
@@ -171,6 +174,8 @@ def build_input(graph, name, opts, tracks, log, milepost=None, prepared=None):
         line = f"{name}: {key} {label} {verb} a switch of that number in each of {' and '.join(titles)}"
         if len(titles) > 1 and line not in log:
             log.append(line)
+    if any(untagged.values()):
+        opts[tags.LOST] = untagged
     if skipped:         # a switch in a piece that was not drawn cannot be asked of the checks below: leave it out, say so
         opts = without_switches(opts, skipped, log)
     draw.check_control_points(opts, out, name)
@@ -274,7 +279,9 @@ def build_bands(inputs, optlist, log):
     check_track_labels(prepared, labels)
     align.check(prepared, optlist, [n for _, n in inputs])
     tracks = helix_tracks(declared, prepared, optlist[-1])
-    per = [build_input(g, name, o, tracks, log) for (g, name), o in zip(inputs, optlist)]
+    tags.assign(prepared, optlist, [n for _, n in inputs], tracks)
+    per = [build_input(g, name, o, tracks, log, prepared=p) for (g, name), o, p in zip(inputs, optlist, prepared)]
+    tags.check_sides(per, optlist, draw.band_key)
     per, shown = align.apply(per, optlist, [log])
     log[:] = shown[0]
     return in_order(per, optlist)
@@ -347,10 +354,12 @@ def solve(inputs, data, preferences=True, hints=False):
     check_track_labels(prepared, labels)
     align.check(prepared, optlist, [n for _, n in inputs])
     tracks = helix_tracks(declared, prepared, optlist[-1])
+    tags.assign(prepared, optlist, [n for _, n in inputs], tracks)      # `helix_tags`
     if pref is not None:
         posts = mileposts.compute(prepared, optlist)
     laid = [build_input(g, name, o, tracks, logs[i], posts[i], prepared[i])
             for i, ((g, name), o) in enumerate(zip(inputs, optlist))]
+    tags.check_sides(laid, optlist, draw.band_key)      # `helix_tag_side`
     per, shown = align.apply(laid, optlist, logs)       # `align_column` needs every band; `laid` is kept for the next round
     if pref is not None:
         step = mileposts.choose_step(per, optlist[-1])

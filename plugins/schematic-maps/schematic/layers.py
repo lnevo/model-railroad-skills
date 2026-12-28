@@ -27,7 +27,7 @@ from .core import SchematicError
 APPEND = {"edits", "min_cells", "keep_close", "shorten", "main_route", "signals_planned", "track_directions"}
 
 
-WHOLE = ("track_labels",)       # objects keyed by track names, which may start with _: read whole, never as notes
+WHOLE = ("track_labels", "helix_tags")       # objects keyed by track names, which may start with _: read whole, never as notes
 
 
 def merge(a, b):
