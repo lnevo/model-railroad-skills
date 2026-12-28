@@ -14,7 +14,7 @@ import json
 import pickle
 from pathlib import Path
 
-from . import (along, cache, columns, direction, draw, edits, layers, layout, mileposts, mirror, offsets, sides,
+from . import (align, along, cache, columns, direction, draw, edits, layers, layout, mileposts, mirror, offsets, sides,
                stations)
 from .core import SchematicError, helix_order
 from .draw import DEFAULTS
@@ -35,8 +35,10 @@ class Sheet:
     def redraw(self):
         """Draw the page from the options as they are now; returns the fold lines (svg() logs the first drawing's)."""
         o = dict(self.opts, title=self.opts.get("system_title", self.opts["title"]), _folds=[])
+        if any("aligned" in band for _, band, _ in self.bands):         # `align_column`: see what the page made of it
+            o["_placed"] = []
         self._svg = draw.page_svg(self.bands, o)
-        return o["_folds"]
+        return o["_folds"] + (align.on_page(self.bands, o["_placed"]) if "_placed" in o else [])
 
     def write(self, out):
         Path(out).write_text(self.svg())
@@ -144,10 +146,11 @@ def build_input(graph, name, opts, tracks, log, milepost=None, prepared=None):
             unturned = sides.on_band(sub["nodes"], opts)
             unmirrored = mirror.on_band(sub["nodes"], opts)
             unslid = along.on_band(sub["nodes"], opts)
+            unaligned = align.on_band(sub, opts)
             log.append(f"{title}: not drawn, {e}" + "".join(
                 f"; its {key} for switch {', '.join(labels)} is not applied"
                 for key, labels in (("mirror", unmirrored), ("switch_side", unturned), ("row_offset", lost),
-                                    ("column_offset", unslid)) if labels))
+                                    ("column_offset", unslid), ("align_column", unaligned)) if labels))
             skipped |= {str(d.get("label")) for d in sub["nodes"].values() if d["kind"] != "end" and d.get("label")}
             continue
         if milepost:
@@ -159,10 +162,7 @@ def build_input(graph, name, opts, tracks, log, milepost=None, prepared=None):
             for n, letter in direction.letters(band["nodes"], band["rail"]).items():
                 band["nodes"][n]["facing"] = letter
         out.append((title, band, opts))
-        found = layout.faults(band) + band.get("crowded", [])
-        log.append(f"{title}: {len(found)} drawing faults {[layout.describe_fault(f) for f in found]}"
-                   + (f"; {len(band['relaxed'])} relaxed {band['relaxed']}" if band.get("relaxed") else "")
-                   + (f"; {len(w)} warnings {w}" if w else ""))
+        log.append(layout.summary(title, band, w))
     for key, verb, label in ([("mirror", "names", k) for k in mirror.read(opts)]
                              + [("switch_side", "turns", k) for k in sides.read(opts)]
                              + [("row_offset", "moves", k) for k in offsets.read(opts)]
@@ -272,8 +272,12 @@ def build_bands(inputs, optlist, log):
     prepared = [prepare(g, o, helix_order(declared, optlist[-1])) for (g, _), o in zip(inputs, optlist)]
     check_turnbacks(prepared, optlist, [n for _, n in inputs])
     check_track_labels(prepared, labels)
+    align.check(prepared, optlist, [n for _, n in inputs])
     tracks = helix_tracks(declared, prepared, optlist[-1])
-    return in_order([build_input(g, name, o, tracks, log) for (g, name), o in zip(inputs, optlist)], optlist)
+    per = [build_input(g, name, o, tracks, log) for (g, name), o in zip(inputs, optlist)]
+    per, shown = align.apply(per, optlist, [log])
+    log[:] = shown[0]
+    return in_order(per, optlist)
 
 
 def build(inputs, data, preferences=True, hints=False):
@@ -341,21 +345,24 @@ def solve(inputs, data, preferences=True, hints=False):
     prepared = [prepare(g, o, tracks) for (g, _), o in zip(inputs, optlist)]
     check_turnbacks(prepared, optlist, [n for _, n in inputs])
     check_track_labels(prepared, labels)
+    align.check(prepared, optlist, [n for _, n in inputs])
     tracks = helix_tracks(declared, prepared, optlist[-1])
     if pref is not None:
         posts = mileposts.compute(prepared, optlist)
-    per = [build_input(g, name, o, tracks, logs[i], posts[i], prepared[i])
-           for i, ((g, name), o) in enumerate(zip(inputs, optlist))]
+    laid = [build_input(g, name, o, tracks, logs[i], posts[i], prepared[i])
+            for i, ((g, name), o) in enumerate(zip(inputs, optlist))]
+    per, shown = align.apply(laid, optlist, logs)       # `align_column` needs every band; `laid` is kept for the next round
     if pref is not None:
         step = mileposts.choose_step(per, optlist[-1])
         for o in optlist:
             o["_mp_step"] = step
         logs[-1].append(f"mileposts: every {step:g} mile")
+        shown[-1].append(logs[-1][-1])
     grown = []
     best = full = None
     for rnd in range(ROOM_ROUNDS + 1):
         # R12: a label with no free position claims a cell on its track, and that input is laid out again.
-        sheet = Sheet(in_order(per, optlist), optlist[-1], [line for lg in logs for line in lg] + grown)
+        sheet = Sheet(in_order(per, optlist), optlist[-1], [line for lg in shown for line in lg] + grown)
         sheet.svg()
         left = sum(len(band.get("unplaced", ())) for bands in per for _, band, _ in bands)
         if best is not None and left >= best[0]:
@@ -374,10 +381,15 @@ def solve(inputs, data, preferences=True, hints=False):
             grown.append(f"R12 round {rnd + 1}: {inputs[i][1]} runs lengthened for labels: {', '.join(sorted(edges_))}")
             was, logs[i] = logs[i], []
             try:
-                per[i] = build_input(inputs[i][0], inputs[i][1], optlist[i], tracks, logs[i], posts[i], prepared[i])
+                laid[i] = build_input(inputs[i][0], inputs[i][1], optlist[i], tracks, logs[i], posts[i], prepared[i])
             except along.ColumnOffsetError as e:        # the room for labels took the columns a number asks for
                 full, logs[i] = e, was
                 break
+        if not full:
+            try:
+                per, shown = align.apply(laid, optlist, logs)
+            except align.AlignError as e:
+                full = e
         if full:
             sheet.log.append(f"R12 round {rnd + 1} not kept, the earlier drawing stands: {full}")
             break

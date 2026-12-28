@@ -4,7 +4,7 @@ import itertools
 
 from .columns import Unsettled, hold_most, node_text, overlaps, place, rules_of_rows, spans
 from .core import JUNCTION, SchematicError, dedupe  # noqa: F401
-from . import along, mirror, offsets, rules, sides
+from . import align, along, mirror, offsets, rules, sides
 from .orient import build, columns, loops_of, orient, split_through_loops
 from .rows import Rows
 from .sweep import sweep
@@ -93,25 +93,41 @@ def layout(g, opts, warnings):
                              "orientations tried")
     warnings.extend(best[2])
     band = mirror_parts(best[1], g, opts, warnings)
-    slid = along.resolve(band["nodes"], opts)
-    if not slid:
+    slid, later = along.resolve(band["nodes"], opts), align.on_band(band, opts)
+    if not slid and not later:
         return turn_and_move(band, g, opts, warnings)
     order, enclosed = band["placing"][:2]
     crowd = band.get("crowded_before", {pair_of(f) for f in crowded(band, order)})
-    return slide_along(turn_and_move(band, g, opts, warnings), g, opts, warnings, slid, order, enclosed, crowd)
+    before, notes = turn_and_move(band, g, opts, warnings), []
+    out = slide_along(before, g, opts, notes, slid, order, enclosed, crowd) if slid else before
+    warnings.extend(notes)
+    if later:       # `align_column` slides the band again, with these, once every band of the sheet is laid out (align.apply)
+        out = dict(out, sliding=dict(before=before, g=g, wanted=slid, order=order, enclosed=enclosed, crowd=crowd,
+                                     notes=notes, warnings=warnings))
+    return out
 
 
-def slide_along(band, g, opts, warnings, wanted, order, enclosed, crowd):
+def summary(title, band, warnings):
+    """The log's line for one band: its drawing faults, what was relaxed and the warnings."""
+    found = faults(band) + band.get("crowded", [])
+    return (f"{title}: {len(found)} drawing faults {[describe_fault(f) for f in found]}"
+            + (f"; {len(band['relaxed'])} relaxed {band['relaxed']}" if band.get("relaxed") else "")
+            + (f"; {len(warnings)} warnings {warnings}" if warnings else ""))
+
+
+def slide_along(band, g, opts, warnings, wanted, order, enclosed, crowd, aligned=None):
     """The finished drawing with each `column_offset` switch (`wanted`, along.resolve's result) moved along its run
     (along.apply). Only columns change, and only those of what moves. `order`, `enclosed`: as the search or the mirroring
-    left them; `crowd`: the crowded pairs of the drawing without any key, which are not new."""
+    left them; `crowd`: the crowded pairs of the drawing without any key, which are not new. `aligned`: as along.apply
+    takes it."""
     x = along.apply(band["R"], band["nodes"], band["strands"], band["x"], band["need"], enclosed, wanted, opts,
-                    warnings)
+                    warnings, aligned)
     out = {k: v for k, v in band.items() if k != "crowded"}
     out["x"] = x
     new = [f for f in crowded(out, order) if pair_of(f) not in crowd]
     if end_violations(out["nodes"], x, g, opts) > end_violations(band["nodes"], band["x"], g, opts):
-        warnings.append("column_offset: the moved part goes past an end that a preference places (the west end, or a "
+        keys = " and ".join(k for k, on in (("column_offset", len(wanted) > len(aligned["labels"] if aligned else ())), ("align_column", aligned)) if on)
+        warnings.append(f"{keys}: the moved part goes past an end that a preference places (the west end, or a "
                         "helix end's side)")
     return dict(out, crowded=new) if new else out
 
@@ -691,8 +707,8 @@ def faults(band):
 
 
 def check(band):
-    """The drawing's faults as text, with what was relaxed and what a layer 3 move (`row_offset`, say) left
-    too close (crowded)."""
+    """The drawing's faults as text, with what was relaxed, what a layer 3 move (`row_offset`, say) left
+    too close (crowded) and the switches that `align_column` could not draw in line on the page (align.on_page)."""
     nodes, strands = band["nodes"], band["strands"]
 
     def name(k):
@@ -701,7 +717,7 @@ def check(band):
         s = strands[k]
         return (s["name"] or "track") + " " + "-".join(nodes[n].get("label") or "end" for n in (s["src"][0], s["dst"][0]))
 
-    return sorted(band.get("relaxed", ())) + sorted({f"{kind}: {name(k1)} and {name(k2)} near column {a[0]:.0f}, row {a[1]:.0f}"
+    return sorted(band.get("relaxed", ())) + sorted(band.get("unaligned", ())) + sorted({f"{kind}: {name(k1)} and {name(k2)} near column {a[0]:.0f}, row {a[1]:.0f}"
                    for kind, k1, (a, _), k2, _ in faults(band) + band.get("crowded", [])})
 
 

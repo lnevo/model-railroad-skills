@@ -39,7 +39,7 @@ import itertools
 import math
 
 from .columns import node_text, run_cells, to_bumper
-from .core import SchematicError, other_end, three_way_parts
+from .core import JUNCTION, SchematicError, other_end, three_way_parts
 from .offsets import node_name, part_beyond, switches_named
 from .rules import ladder_switches
 from .sides import sloped_leg
@@ -50,6 +50,15 @@ ENDS = {"left": -1, "right": 1}
 
 class ColumnOffsetError(SchematicError):
     """A `column_offset` that cannot be drawn: the message names the switch (and its value) at fault."""
+
+
+class NoRoom(ColumnOffsetError):
+    """Numbers that `align_column` works with and that do not fit: `right` would have to be `short` columns further from
+    `left` than it is. `fixed` holds the nodes that stand at an edge of the band, and the edges."""
+
+    def __init__(self, text, left, right, short, fixed):
+        super().__init__(text)
+        self.left, self.right, self.short, self.fixed = left, right, short, fixed
 
 
 def read(opts):
@@ -182,17 +191,18 @@ def trailing(nodes, strands, x, part, way, opts):
     return out
 
 
-def rules(R, nodes, strands, x, need, enclosed, stubs=True, short=()):
+def rules(R, nodes, strands, x, need, enclosed, stubs=True, short=(), box=4):
     """[(left node, right node, least columns between them, why)] that the drawing `x` keeps and a move must keep too:
     each track's own need, the tracks a turnback is drawn round (as columns.place has them), the order on each row
     (row_order), and the full length of what never stretches: a diagonal, the link in a three-way switch, a stub on
-    a sloped leg or one of the tracks `short` (without `stubs` those have only their track's own need). `why`
+    a sloped leg or one of the tracks `short` (without `stubs` those have only their track's own need). `box`: the
+    columns kept for a helix end's box inside a turnback. `why`
     is (the tracks or turnbacks concerned). One that `x` itself does not keep (a relaxed or faulty drawing) is held at what it has."""
     out = [(s["src"][0], s["dst"][0], need[sid][2], (sid,)) for sid, s in strands.items()]
     for t, inside in enclosed.items():
         for sid in inside:
             n = strands[sid]["dst"][0]
-            out.append((n, t, 4 if nodes[n].get("sub") == "helix" else 1, (sid, t)))
+            out.append((n, t, box if nodes[n].get("sub") == "helix" else 1, (sid, t)))
     out += row_order(R, nodes, strands, x, need)
     threes = [set(pair) for pair in three_way_parts(nodes).values()]
     sloped = {leg[1] for n, d in nodes.items() if d["kind"] == "switch" for leg in (sloped_leg(R, nodes, strands, n),) if leg}
@@ -343,16 +353,21 @@ def edge_rules(x, part):
     return at, out
 
 
-def apply(R, nodes, strands, x, need, enclosed, wanted, opts, warnings):
+def apply(R, nodes, strands, x, need, enclosed, wanted, opts, warnings, aligned=None):
     """The columns `x` with each wanted switch (resolve's result) and what moves with it slid along. `enclosed`: the
-    tracks inside each turnback, as the search left them. x is not changed. ColumnOffsetError when a switch has no run,
+    tracks inside each turnback, as the search left them. x is not changed. `aligned`: None, or what
+    `align_column` (align.py) asks for the switches it adds to `wanted`: {"labels": theirs, "cell": how wide a column of the
+    band is drawn, "grow": (columns the left edge may go further left, the right one further right), "free": nodes at an
+    edge that need not stay there}. They move with everything else held where it is as far as that can be: the tracks
+    ahead are drawn shorter first, measured at the width they are drawn at. ColumnOffsetError when a switch has no run,
     two switches named each move the other, two numbers cannot both be had, or one cannot in the width it keeps."""
     parts, partners = {}, {}
     for n, label, by, _ in wanted:
         parts[label], partners[label] = moving(R, nodes, strands, n, label)
         parts[label] |= trailing(nodes, strands, x, parts[label], ENDS.get(by) or by, opts)
         if partners[label]:
-            warnings.append(f"column_offset: {' and '.join(called(nodes, strands, h) for h in partners[label])} "
+            warnings.append(f"{'align_column' if aligned and label in aligned['labels'] else 'column_offset'}: "
+                            f"{' and '.join(called(nodes, strands, h) for h in partners[label])} "
                             f"move{'s' if len(partners[label]) == 1 else ''} along with switch {label}: the track between them "
                             "keeps its length")
     for (n, one, *_), (m, two, *_) in itertools.combinations(wanted, 2):
@@ -360,6 +375,7 @@ def apply(R, nodes, strands, x, need, enclosed, wanted, opts, warnings):
             raise ColumnOffsetError(f"column_offset for switch {one} and switch {two}: each moves the other with it, so "
                                     "name only one of them")
     ladder = set(ladder_switches(nodes, opts, strands))
+    keeping, lined = {label for _, label, _, keep in wanted if keep}, set(aligned["labels"]) if aligned else set()
     short = {sid for sid, s in strands.items() if to_bumper(sid, s, nodes, opts)}
 
     def shorter(labels):
@@ -368,13 +384,12 @@ def apply(R, nodes, strands, x, need, enclosed, wanted, opts, warnings):
                 any((s["src"][0] in parts[k]) != (s["dst"][0] in parts[k]) for k in labels) else need[sid]
                 for sid, s in strands.items()}
 
-    counted = [(label, by, (n, *partners[label])) for n, label, by, _ in wanted if by not in ENDS]
-    keeping = {label for _, label, _, keep in wanted if keep}
-    held = rules(R, nodes, strands, x, shorter(parts.keys() - keeping), enclosed, short=short)
+    counted = [(label, by, (n, *partners[label])) for n, label, by, _ in wanted if by not in ENDS and label not in lined]
+    held = rules(R, nodes, strands, x, shorter(parts.keys() - keeping - lined), enclosed, short=short)
     new, clash = slid(x, [c for c in counted if c[0] not in keeping], parts, held)
     if keeping and not clash:               # all the numbers together, between the edges that the plain ones leave
         fixed, between = edges(new)
-        held = rules(R, nodes, strands, x, shorter(parts), enclosed, short=short)
+        held = rules(R, nodes, strands, x, shorter(parts.keys() - lined), enclosed, short=short)
         least = {sid: need[sid] if sid in R["diag"] else
                  run_cells(nodes, strands, R, sid, opts, ladder, long=False, spare=False)[:3] for sid in strands}
         loose = rules(R, nodes, strands, x, least, enclosed, stubs=False) + between
@@ -382,16 +397,15 @@ def apply(R, nodes, strands, x, need, enclosed, wanted, opts, warnings):
         if clash and not fixed.keys().isdisjoint(clash[:2]):
             raise ColumnOffsetError(too_wide(x, counted, parts, held, loose, fixed, clash, keeping))
     if clash:
-        a, b, short = clash
-        names = [label for label, *_ in counted if a in parts[label] or b in parts[label]]
-        raise ColumnOffsetError(f"column_offset for switch {' and switch '.join(names)}: {called(nodes, strands, a)} and "
-                                f"{called(nodes, strands, b)} would be {short:g} column{'s' * (short != 1)} too near "
-                                "each other for what is drawn between them")
-    if keeping:                             # a switch sent to an end has the room that is left now
+        raise ColumnOffsetError(too_near(nodes, strands, counted, parts, clash))
+    if aligned:                             # from the drawing the numbers alone give
+        new = in_line(R, nodes, strands, new, need, enclosed, opts, ladder, short, counted,
+                      [(label, by, (n, *partners[label])) for n, label, by, _ in wanted if label in lined], parts, aligned)
+    if keeping or aligned:                  # a switch sent to an end has the room that is left now
         held = rules(R, nodes, strands, new, shorter(parts), enclosed, short=short)
     to_end = [(ENDS[by], n, label) for n, label, by, _ in wanted if by in ENDS]
     for way, n, label in sorted(to_end, key=lambda t: (-t[0], -t[0] * x[t[1]], t[2])):
-        at, more = edge_rules(new, parts[label]) if keeping else ({}, [])
+        at, more = edge_rules(new, parts[label]) if keeping or aligned else ({}, [])
         free, why = room({**new, **at}, parts[label], way, held + more)
         side = "right" if way > 0 else "left"
         if free is None:
@@ -412,6 +426,55 @@ def apply(R, nodes, strands, x, need, enclosed, wanted, opts, warnings):
                         f"{stop}" if free else
                         f"column_offset: switch {label} is as far {side} as it goes without the preference: {stop}")
     return {n: new[n] for n in x}
+
+
+def in_line(R, nodes, strands, x, need, enclosed, opts, ladder, short, still, lined, parts, aligned):
+    """apply's columns `x` with the switches of `lined`, in slid's form, moved for `align_column`; those of `still`, the
+    numbers `x` was made with, stay unless they move along. No track need show how long it is, and a stub only its own need,
+    from the start: nothing is pushed for room that it need not have in the end. NoRoom when it does not fit."""
+    box = max(1, math.ceil(4 * opts["cell"] / aligned["cell"]))
+    opts = dict(opts, cell=aligned["cell"])             # a name takes fewer columns where they are drawn wider
+    held = rules(R, nodes, strands, x, {
+        sid: need[sid] if sid in R["diag"] else run_cells(nodes, strands, R, sid, opts, ladder, long=False, spare=False)[:3]
+        for sid in strands}, enclosed, stubs=False, short=short, box=box)
+    fixed, between = edges(x)
+    low, high = fixed[LEFT], fixed[RIGHT]
+    fixed = {k: c - aligned["grow"][0] if c == low else c + aligned["grow"][1] for k, c in fixed.items()
+             if k not in aligned["free"]}
+    counted = lined + [(label, 0, exact) for label, _, exact in still]
+    new, clash = slid(x, counted, parts, held, held + between, fixed)
+    if clash:
+        raise NoRoom(too_near(nodes, strands, counted, parts, clash) if fixed.keys().isdisjoint(clash[:2]) else
+                     "the band has no more room", *clash, fixed)
+    exact = {k for _, _, some in counted for k in some}.union(*(parts[label] for label, *_ in lined))
+    return stacked(nodes, x, new, {**{k: new[k] for k in exact}, **fixed}, held + between)
+
+
+def too_near(nodes, strands, counted, parts, clash):
+    """The message for two numbers that cannot both be had, `clash` being pushed's."""
+    a, b, short = clash
+    names = [label for label, *_ in counted if a in parts[label] or b in parts[label]]
+    return (f"column_offset for switch {' and switch '.join(names)}: {called(nodes, strands, a)} and "
+            f"{called(nodes, strands, b)} would be {short:g} column{'s' * (short != 1)} too near "
+            "each other for what is drawn between them")
+
+
+def stacked(nodes, x, new, pins, held):
+    """The columns `new` with the switches that stood in one column of `x` and were pushed the same way, not equally far,
+    brought into one again where the rules `held` leave room for that with the nodes `pins` ({node: column}) where they
+    are. Track ends and turnbacks may be pushed for it, a switch that has not moved may not."""
+    out = new
+    for right in (True, False):
+        for c in sorted(set(x.values()), reverse=not right):        # what is nearest the switch that slides first
+            group = sorted(n for n in x if x[n] == c and n not in pins and nodes[n]["kind"] in JUNCTION
+                           and (out[n] > c if right else out[n] < c))
+            for n in group:
+                far = (max if right else min)(out[m] for m in group)
+                if out[n] != far:
+                    tried, _ = pushed(out, {**pins, **{m: out[m] for m in group}, n: far}, held)
+                    if tried and all(tried[m] == x[m] for m in x if out[m] == x[m] and nodes[m]["kind"] in JUNCTION):
+                        out = tried
+    return out
 
 
 def too_wide(x, counted, parts, held, loose, fixed, clash, keeping):
