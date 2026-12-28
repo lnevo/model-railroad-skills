@@ -32,6 +32,7 @@ T number in a plan graph read with a parts list (`plan --parts`).
 """
 import bisect
 import collections
+import fnmatch
 import math
 import re
 import struct
@@ -39,6 +40,7 @@ import sys
 from pathlib import Path
 
 from .pieces import bezier_geometry, wrap_deg
+from .like import order as like_order
 from .plan_reader import PlanError, pair_legs
 
 SNAP_CM = 0.15          # two ends this close (in plan) are on one spot
@@ -176,7 +178,44 @@ def read(path) -> list[dict]:
         p["curve"] = _curve(d, p["ends"][-1]["offset"] + 32, p["ends"]) if len(p["ends"]) == 2 else None
         p["cm"] = bezier_length(p["curve"]) if p["curve"] else (fixed_length(p["ends"]) if len(p["ends"]) == 2 else None)
         p.update(classify(p["ends"]))
+    layers = _layers(d)
+    at = [o for o, _ in layers]
+    for p in parts:
+        i = bisect.bisect_right(at, p["offset"]) - 1
+        p["layer"] = layers[i][1] if i >= 0 else None
     return parts
+
+
+def _layers(d: bytes):
+    """[(offset, name)] of every layer object: a tag, the layer's object id, its name, two bytes, then the tag and
+    id (one more than the layer's) of the list of what is on it. Parts belong to the last layer written before them.
+    The class tags differ between files, so only the two ids are relied on."""
+    out = []
+    for m in LENGTH_RE.finditer(d):
+        o = m.start()
+        n = d[o]
+        if o < 6 or d[o - 5] != 0 or not 1 <= n <= MAX_NAME:
+            continue
+        # a layer's name is free text, unlike the codes: any letters (a byte that is not UTF-8 is shown as U+FFFD)
+        name = d[o + 8:o + 8 + n].decode("utf-8", "replace")
+        if not name.replace("\ufffd", "").isprintable():
+            continue
+        e = o + 8 + n
+        if e + 16 <= len(d) and d[e + 3] == 0 and \
+                int.from_bytes(d[e + 4:e + 8], "little") == int.from_bytes(d[o - 4:o], "little") + 1:
+            out.append((o, name))
+    return out
+
+
+def leave_out(parts, patterns):
+    """The parts with those on a layer matching any of `patterns` (shell wildcards) taken out of the track: they keep
+    their place in the list, so every T number stays, but have no ends. A pattern that matches no layer stops."""
+    names = {p.get("layer") for p in parts} - {None}
+    for pat in patterns:
+        if not any(fnmatch.fnmatchcase(n, pat) for n in names):
+            raise PlanError(f"--leave-out {pat!r} matches no layer with track; the layers are {sorted(names)}")
+    gone = lambda p: p.get("layer") is not None and any(fnmatch.fnmatchcase(p["layer"], q) for q in patterns)  # noqa: E731
+    return [dict(p, ends=[], cm=None, curve=None, kind="out", out=True) if gone(p) else p for p in parts]
 
 
 def fixed_length(ends):
@@ -383,6 +422,8 @@ def add_cut_stubs(graph, cuts, cut_z):
         used[e["u"]].add(e["up"])
         used[e["v"]].add(e["vp"])
     done = []
+    like = graph.get("like")           # plan --like: the stubs of an earlier graph, to add them as it had them
+    old = {(s["node"], s["port"]): s for s in like["stubs"]} if like else {}
     runs_at = collections.Counter(c[side][0] for c in cuts for side in ("low", "high"))
     lacks = {n: sorted({"A", "B", "C"} - used[n]) for n in by_t.values()}
     for c in cuts:
@@ -409,18 +450,40 @@ def add_cut_stubs(graph, cuts, cut_z):
                 if leg not in lacks[n] or leg in used[n]:
                     raise PlanError(f"{t}: its run through the {cut_z} cm cut leaves by leg {leg}, but the graph has other "
                                     "track there: the switch does not lie as in this plan")
-            end, eid = f"CUT:{t}{leg if count > 1 else ''}", f"e{len(edges)}"
+            end = f"CUT:{t}{leg if count > 1 else ''}"
+            was = old.pop((n, leg), None)
+            taken = {e["id"] for e in edges} | set(like["edges"] if like else ())    # plan --like leaves gaps
+            k = len(edges)
+            while f"e{k}" in taken:
+                k += 1
+            eid = was["id"] if was else f"e{k}"
+            if like:
+                held = {s["end"] for s in like["stubs"]}
+                if was:
+                    end = was["end"]
+                else:
+                    while end in N or end in held:
+                        end += "n"
             if end in N or any(e["id"] == eid for e in edges):
-                raise PlanError(f"{t} already has a cut stub, or the graph's edge ids are not e0 to e{len(edges) - 1}")
+                raise PlanError(f"{t} already has a cut stub, or its id {eid} is in use")
             way = N[n].get("dirs", {}).get(leg)                  # set the end a little way out along that leg
             if not way:
                 raise PlanError(f"{t} has no direction for its leg {leg}, so its cut stub has nowhere to go")
             xy = [round(N[n]["xy"][i] + STUB_PX * way[i], 2) for i in (0, 1)]
             N[end] = dict(kind="end", label="", xy=xy, district=N[n].get("district", ""), cut=cut_z)
-            edges.append(dict(u=n, up=leg, v=end, vp="E", names=[], cm=round(cm, 1), link=False, main=False,
+            u, up, v, vp = (end, "E", n, leg) if was and was["end_is_u"] else (n, leg, end, "E")
+            edges.append(dict(u=u, up=up, v=v, vp=vp, names=[], cm=round(cm, 1), link=False, main=False,
                               district=N[n].get("district", ""), hidden=False, id=eid))
             used[n].add(leg)
             done.append(t)
+    if like:                # what another cut height adds is still to come
+        like_order(graph, like["nodes"], like["edges"])
+        like["stubs"] = list(old.values())
+        for node, port in old:
+            print(f"warning: like: the old cut stub of {node} leg {port} is not added yet: it stays in the graph's "
+                  "`like` key for another cut height, or no run leaves that leg now", file=sys.stderr)
+        if not old:
+            del graph["like"]
     return done
 
 
@@ -445,10 +508,12 @@ def parts_list(parts) -> list[dict]:
 def report(parts) -> list[str]:
     links, free = joins(parts)
     comp = components(parts, links)
-    lines = [f"{len(parts)} track parts, {sum(len(p['ends']) for p in parts)} ends, {len(links)} joins, "
+    comp = [c for c in comp if not parts[c[0]].get("out")]
+    gone = sum(1 for p in parts if p.get("out"))
+    lines = [f"{len(parts) - gone} track parts{f' ({gone} left out)' if gone else ''}, {sum(len(p['ends']) for p in parts)} ends, {len(links)} joins, "
              f"{len(free)} free ends, {len(comp)} connected piece(s): {[len(c) for c in comp[:6]]}"]
     kinds = collections.Counter((p["kind"], p.get("hand"), p.get("curved")) for p in parts
-                                if p["kind"] not in ("track", "end"))
+                                if p["kind"] not in ("track", "end", "out"))
     guessed = sum(1 for p in parts if len(p["ends"]) == 2 and not p["curve"])
     lines.append(f"two-ended parts measured from their ends (no curve in the file): {guessed}")
     wide = [(i, j, round(gap, 2)) for i, k, j, m in links
@@ -462,11 +527,12 @@ def report(parts) -> list[str]:
     lines.append("switches by height (cm): " + ", ".join(f"{h} x{n}" for h, n in sorted(sw.items())))
     tilted = [p["index"] for p in parts if len(p["ends"]) > 2
               and max(e["z"] for e in p["ends"]) - min(e["z"] for e in p["ends"]) > LEVEL_CM]
-    lines.append(f"switches not level: {tilted or 'none'}")
+    on = lambda i: f" ({parts[i]['layer']})" if parts[i].get("layer") else ""          # noqa: E731
+    lines.append(f"switches not level: {', '.join(f'T{i}{on(i)}' for i in tilted) or 'none'}")
     grades = sorted(((100 * abs(p["ends"][0]["z"] - p["ends"][1]["z"]) / p["cm"], p["index"]) for p in parts
                      if p["cm"] and abs(p["ends"][0]["z"] - p["ends"][1]["z"]) > LEVEL_CM), reverse=True)
     lines.append(f"sloped two-ended pieces: {len(grades)}, steepest " +
-                 ", ".join(f"T{i} {g:.2f}%" for g, i in grades[:5]) if grades else "sloped two-ended pieces: none")
+                 ", ".join(f"T{i} {g:.2f}%{on(i)}" for g, i in grades[:5]) if grades else "sloped two-ended pieces: none")
     near, seen = [], set()
     for i, k in free:                   # a free end close to another end that faces it, once per pair
         e = parts[i]["ends"][k]
@@ -480,5 +546,8 @@ def report(parts) -> list[str]:
                     seen.add(pair)
                     near.append((i, q["index"], round(dist, 2), round(f["z"] - e["z"], 2)))
     lines.append(f"free ends within {NEAR_MISS_CM} cm of another end facing them at the same height: {near or 'none'}")
+    for i, j, gap, _ in near:
+        if parts[i].get("layer") or parts[j].get("layer"):
+            lines.append(f"  near miss {gap} cm: T{i}{on(i)} and T{j}{on(j)}")
     return lines
 

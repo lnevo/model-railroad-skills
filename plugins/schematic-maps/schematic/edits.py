@@ -1,4 +1,4 @@
-"""Plan overrides applied to a graph (relabel, remove, switch, crossover, move, name, end), the main route, and the cut into levels."""
+"""Plan overrides applied to a graph (relabel, hidden, remove, switch, crossover, move, name, end), the main route, and the cut into levels."""
 import collections
 import heapq
 import math
@@ -92,7 +92,8 @@ def lift(g, x, p1, p2):
     a, b = far(e1, x, p1), far(e2, x, p2)
     g["edges"] = [e for e in g["edges"] if e is not e1 and e is not e2]
     g["edges"].append(dict(e1, id=e1["id"] + "+" + e2["id"], u=a[0], up=a[1], v=b[0], vp=b[1],
-                           cm=round(e1["cm"] + e2["cm"], 1), names=e1["names"] or e2["names"]))
+                           cm=round(e1["cm"] + e2["cm"], 1), names=e1["names"] or e2["names"],
+                           hidden=bool(e1.get("hidden") or e2.get("hidden"))))
 
 
 def set_in(g, x, t, n0, cm_from_first, points_toward_first, names=(None, None), through="B"):
@@ -183,6 +184,60 @@ def read_places(ed):
     return out
 
 
+def spot(d, scale):
+    return d["xy"][0] / scale, d["xy"][1] / scale
+
+
+def told_junction(g, n, cm, scale):
+    """A junction and how far it lies from `cm`, for a message."""
+    d = g["nodes"][n]
+    at, z = spot(d, scale), d.get("z")
+    return (f"{switch_ref(d, n)} at ({at[0]:.1f}, {at[1]:.1f}) cm" + ("" if z is None else f", height {z:g} cm")
+            + f", {math.dist(at, cm):.1f} cm away")
+
+
+def junction_at(g, p, within, who, scale):
+    """The one junction `within` cm of the place p["cm"] (and near p["z"], when given); none or several stop."""
+    N = g["nodes"]
+    spots = {n: spot(d, scale) for n, d in N.items() if d["kind"] != "end" and d.get("xy")}
+    near = sorted(spots, key=lambda n: math.dist(spots[n], p["cm"]))
+    hits = [n for n in near if math.dist(spots[n], p["cm"]) <= within + EXPORT_CM
+            and ("z" not in p or N[n].get("z") is None or abs(N[n]["z"] - p["z"]) <= HEIGHT_CM + 1e-9)]
+    if not hits:
+        raise SchematicError(f"{who}: no junction within {within:g} cm" +
+                             (f" and {HEIGHT_CM:g} cm in height" if "z" in p else "") +
+                             (f"; the nearest is {told_junction(g, near[0], p['cm'], scale)}" if near
+                              else ": the graph has no positions")
+                             + f" (positions read at {scale:.4f} px per cm; give px_per_cm if the export has another size)")
+    if len(hits) > 1:
+        raise SchematicError(f"{who}: {len(hits)} junctions within {within:g} cm: "
+                             f"{'; '.join(told_junction(g, n, p['cm'], scale) for n in hits)}. Give a nearer position and "
+                             "a smaller `within`, or `z` where they lie over each other")
+    return hits[0]
+
+
+def hide_tracks(g, ed):
+    """Hidden track the plan does not mark (a .any file holds none the reader reads): each entry names the junction
+    at a place and the leg the track leaves it by."""
+    check_keys(ed, ("op", "tracks", "within", "px_per_cm", "why", "source"), "hidden")
+    if not isinstance(ed.get("tracks"), list) or not ed["tracks"]:
+        raise SchematicError('hidden: tracks must be a list of {"cm": [x, y], "leg": "B"}, '
+                             f"not {ed.get('tracks')!r}")
+    common, scale = place_number(ed, "within", PLACE_CM, "hidden"), place_number(ed, "px_per_cm", PX_PER_CM, "hidden")
+    for p in ed["tracks"]:
+        if not isinstance(p, dict) or p.get("leg") not in ("A", "B", "C", "D"):
+            raise SchematicError(f'hidden: a track needs "cm": [x, y] and a "leg" from "A" to "D", not {p!r}')
+        cm = p.get("cm")
+        if not isinstance(cm, (list, tuple)) or len(cm) != 2 or not all(map(is_number, cm)):
+            raise SchematicError(f"hidden: cm must be the position [x, y] in the plan, not {cm!r}")
+        check_keys(p, ("cm", "leg", "within", "z"), "hidden")
+        if "z" in p and not is_number(p["z"]):
+            raise SchematicError(f"hidden: z must be a height in cm, not {p['z']!r}")
+        who = f"hidden at ({cm[0]:g}, {cm[1]:g}) cm, leg {p['leg']}"
+        n = junction_at(g, p, place_number(p, "within", common, who), who, scale)
+        edge_at(g, n, p["leg"])["hidden"] = True
+
+
 def relabel_places(g, ed, mapped):
     """Number junctions by where they lie in the plan: AnyRail numbers its parts anew on every save, but a position
     stays. A place is the junction's `xy` in the graph in centimetres (a turnout's is midway between its points and its
@@ -191,33 +246,15 @@ def relabel_places(g, ed, mapped):
     kept as an alias, since it does not last; `alias` gives a lasting one. `mapped` is what the edit's `map` relabelled,
     {junction: (old, new)}: a place on one of those stops."""
     N, scale = g["nodes"], place_number(ed, "px_per_cm", PX_PER_CM, "relabel")
-    spots = {n: (d["xy"][0] / scale, d["xy"][1] / scale) for n, d in N.items() if d["kind"] != "end" and d.get("xy")}
-
-    def told(n, cm):
-        z = N[n].get("z")
-        return (f"{switch_ref(N[n], n)} at ({spots[n][0]:.1f}, {spots[n][1]:.1f}) cm"
-                + ("" if z is None else f", height {z:g} cm") + f", {math.dist(spots[n], cm):.1f} cm away")
-
     found = {}
     for who, p, within in read_places(ed):          # every place is found before any label changes
-        near = sorted(spots, key=lambda n: math.dist(spots[n], p["cm"]))
-        hits = [n for n in near if math.dist(spots[n], p["cm"]) <= within + EXPORT_CM
-                and ("z" not in p or N[n].get("z") is None or abs(N[n]["z"] - p["z"]) <= HEIGHT_CM + 1e-9)]
-        if not hits:
-            raise SchematicError(f"{who}: no junction within {within:g} cm" +
-                                 (f" and {HEIGHT_CM:g} cm in height" if "z" in p else "") +
-                                 (f"; the nearest is {told(near[0], p['cm'])}" if near else ": the graph has no positions")
-                                 + f" (positions read at {scale:.4f} px per cm; give px_per_cm if the export has another size)")
-        if len(hits) > 1:
-            raise SchematicError(f"{who}: {len(hits)} junctions within {within:g} cm: "
-                                 f"{'; '.join(told(n, p['cm']) for n in hits)}. Give a nearer position and a smaller "
-                                 "`within`, or `z` where they lie over each other")
-        if hits[0] in mapped:
-            old, new = mapped[hits[0]]
+        n = junction_at(g, p, within, who, scale)
+        if n in mapped:
+            old, new = mapped[n]
             raise SchematicError(f"{who} is the switch that the same edit's map relabels from {old} to {new}; keep one")
-        if hits[0] in found:
-            raise SchematicError(f"{who} and {found[hits[0]][0]} are the same junction, {told(hits[0], p['cm'])}")
-        found[hits[0]] = (who, p)
+        if n in found:
+            raise SchematicError(f"{who} and {found[n][0]} are the same junction, {told_junction(g, n, p['cm'], scale)}")
+        found[n] = (who, p)
     for n, (_, p) in found.items():
         N[n]["label"] = p["label"]
         if "alias" in p:
@@ -252,6 +289,8 @@ def apply_edits(g, edits):
                 N[n]["alias"], N[n]["label"] = old, new
             if "places" in ed:      # ... or a position in the plan, which a save of the plan does not change
                 relabel_places(g, ed, mapped)
+        elif op == "hidden":        # track under scenery, drawn dashed
+            hide_tracks(g, ed)
         elif op == "remove":        # switches that were not built: their straight route stays as track
             gone = [by_label(g, r) for r in ed["switches"]]
             for x in gone:
