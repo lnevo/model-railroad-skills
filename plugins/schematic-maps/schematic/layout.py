@@ -4,7 +4,7 @@ import itertools
 
 from .columns import Unsettled, node_text, overlaps, place, spans
 from .core import JUNCTION, SchematicError, dedupe  # noqa: F401
-from . import offsets, rules
+from . import offsets, rules, sides
 from .orient import build, columns, loops_of, orient, split_through_loops
 from .rows import Rows
 from .sweep import sweep
@@ -37,8 +37,9 @@ def describe_fault(f):
 
 def layout(g, opts, warnings):
     """Try the cheapest few orientations and keep the drawing with the fewest faults. Tracks named in the
-    `turnbacks` preference are turnbacks in every orientation tried. The `row_offset` preference takes no part in
-    that choice: the drawing kept is the one made without it, and the part it names is then moved (move_out)."""
+    `turnbacks` preference are turnbacks in every orientation tried. The `switch_side` and `row_offset` preferences
+    take no part in that choice: the drawing kept is the one made without them, and the parts they name are then moved
+    (turn_and_move)."""
     best = None
     g, notes = split_through_loops(g)
     warnings.extend(notes)
@@ -90,30 +91,78 @@ def layout(g, opts, warnings):
         raise SchematicError(f"no drawing found: the column placement did not settle in any of the {len(found)} "
                              "orientations tried")
     warnings.extend(best[2])
-    return move_out(best[1], g, opts, warnings)
+    return turn_and_move(best[1], g, opts, warnings)
 
 
-def move_out(band, g, opts, warnings):
-    """The finished drawing with each `row_offset` switch and what hangs off it moved out (offsets.apply). Only the
-    columns are placed again: the orientation and the rows are the ones the search chose, so a fault the move makes
-    stays on the band and is reported. They are placed three times: under the column rules the search settled with,
-    from no rules, and with every node that did not move held at its column distances from the others (hold_still).
-    The drawing with fewer ends out of place, then fewer new faults between two tracks that did not move, then fewer
-    faults, is kept (the first on a tie). What `faults` does not count and the drawing made without the key does not
-    have (crowded) counts as a fault here, and is left on the band as "crowded" for the report. RowOffsetError when the drawing cannot take the preference."""
+def turn_and_move(band, g, opts, warnings):
+    """move_out, and where turning a `switch_side` switch leaves more faults than the drawing without the preferences
+    has, again with each turned part 1 to sides.MAX_FURTHER rows further out: the drawing with the fewest faults is
+    kept, the nearest on a tie. One that puts more ends out of place, or more new faults between two tracks that did
+    not move, is not taken. Not every fault can be cleared this way; those left are reported."""
+    named = sides.resolve(band["nodes"], opts)
+    parts = sides.parts_to_turn(band["R"], band["nodes"], band["strands"], named, [])[0]
+    if not parts:
+        return move_out(band, g, opts, warnings)[0]
+
+    def tried(further):
+        notes = []
+        out, score = move_out(dict(band), g, opts, notes, further)
+        return score, out, notes, further
+
+    goal = len(faults(band)) + len(band["relaxed"])
+    best = tried((0,) * len(parts))
+    for _ in range(2):              # twice: a part may find room only once another has moved
+        was = best[0]
+        for i in range(len(parts)):
+            for k in range(1, sides.MAX_FURTHER + 1):
+                if best[0][2] <= goal:
+                    break
+                try:
+                    again = tried(best[3][:i] + (k,) + best[3][i + 1:])
+                except SchematicError:      # these rows cannot take the preferences: the ones kept so far can
+                    continue
+                if again[0][2] < best[0][2] and again[0][0] <= best[0][0] and again[0][1] <= best[0][1]:
+                    best = again
+        if best[0][2] <= goal or best[0] == was:
+            break
+    _, out, notes, further = best
+    warnings.extend(notes)
+    for (_, _, hang), k in zip(parts, further):
+        if k:
+            warnings.append(f"switch_side: what hangs off switch {' and '.join(sorted(named[n][0] for n in hang))} is "
+                            f"drawn {k} row{'s' if k > 1 else ''} further out than the nearest, for fewer faults")
+    return out
+
+
+def move_out(band, g, opts, warnings, further=()):
+    """(drawing, score): the finished drawing with each `switch_side` switch's diverging side put where it is asked for
+    (sides.apply, which takes `further`), then each `row_offset` switch and what hangs off it moved out
+    (offsets.apply). Only the columns are placed again: the orientation and the rows are the ones the search chose, so a
+    fault the move makes stays on the band and is reported. They are placed three times: under the column rules the
+    search settled with, from no rules, and with every node that neither preference moved held at its column distances
+    from the others (hold_still). The drawing with fewer ends out of place, then fewer new faults between two tracks
+    that did not move, then fewer faults, is kept (the first on a tie); those three counts are the score, None when
+    nothing moved. What `faults` does not count and the drawing made without the keys does not have (crowded) counts as
+    a fault here, and is left on the band as "crowded" for the report. SwitchSideError or RowOffsetError when the
+    drawing cannot take the preference."""
     order, enclosed, ev, notes, relaxed, rules_kept, rules_refused = band.pop("placing")
     nodes, strands = band["nodes"], band["strands"]
     wanted = offsets.resolve(nodes, opts)
-    if not wanted:
-        return band
-    R, away = offsets.apply(band["R"], nodes, strands, wanted)
+    turned = sides.resolve(nodes, opts)
+    if not wanted and not turned:
+        return band, None
+    R, nodes, away = sides.apply(band["R"], nodes, strands, turned, warnings, further)
+    if R is band["R"] and not wanted:       # every switch is on the side asked for already
+        return band, None
+    R, out_too = offsets.apply(R, nodes, strands, wanted)
+    away = away | out_too
     known, crowd = faults_outside(faults(band), strands, away), {pair_of(f) for f in crowded(band, order)}
 
     def placed(xcons, refused, rounds=12):
         for _ in range(rounds):
             x, need, rel, xcons = hold_columns(nodes, strands, R, enclosed, opts, xcons, refused,
                                                list(notes) if relaxed else None)
-            out = dict(band, R=R, x=x, need=need, relaxed=list(rel or []))
+            out = dict(band, nodes=nodes, R=R, x=x, need=need, relaxed=list(rel or []))
             more = (slope_rules(out, ev) | column_holds(out, order, ev, set())[1]) - xcons - refused
             if not more:
                 break
@@ -134,14 +183,17 @@ def move_out(band, g, opts, warnings):
         except Unsettled as e:
             failed = e
     if not tries:
-        named = " and ".join(label for _, label, _, _ in wanted)
-        raise offsets.RowOffsetError(f"row_offset for switch {named}: with the part moved out the columns cannot "
-                                     f"be placed: {failed}") from failed
+        named = " and ".join([f"switch_side for switch {label}" for label, _ in turned.values()]
+                             + [f"row_offset for switch {label}" for _, label, _, _ in wanted])
+        error = offsets.RowOffsetError if wanted else sides.SwitchSideError
+        raise error(f"{named}: with the part moved {'out ' if wanted else ''}the columns cannot be placed: "
+                    f"{failed}") from failed
     out = min(tries, key=score)
     if end_violations(nodes, out["x"], g, opts) > end_violations(nodes, band["x"], g, opts):
-        warnings.append("row_offset: the moved part goes past an end that a preference places (the west end, or a "
+        keys = " and ".join(k for k, on in (("switch_side", turned), ("row_offset", wanted)) if on)
+        warnings.append(f"{keys}: the moved part goes past an end that a preference places (the west end, or a "
                         "helix end's side)")
-    return out
+    return out, score(out)
 
 
 def hold_still(x, away):
@@ -157,17 +209,20 @@ def pair_of(f):
 
 
 def faults_outside(found, strands, away):
-    """Those of the faults `found` between two tracks (or turnbacks) that touch no node of `away`: {(kind, id, id)}."""
+    """Those of the faults `found` between two tracks (or turnbacks) that neither are in `away` (ids of nodes and
+    strands) nor touch a node of it: {(kind, id, id)}."""
     def outside(k):
-        return away.isdisjoint((strands[k]["src"][0], strands[k]["dst"][0]) if k in strands else (k,))
+        return away.isdisjoint((k, strands[k]["src"][0], strands[k]["dst"][0]) if k in strands else (k,))
 
     return {pair_of(f) for f in found if outside(f[1]) and outside(f[3])}
 
 
 def crowded(band, order):
     """What `faults` does not count, in its form: two tracks that meet end to end at one point though they do not join
-    there, and two runs on one row without the room a connector's circle takes. The column rules keep these apart
-    (column_holds), so only a drawing placed without all of them has one. A pair that `faults` lists is left out."""
+    there, and two runs on one row without the room a connector's circle takes. The column rules that keep runs
+    apart (column_holds) are not all in force after a move, so a moved drawing may have a new one. An ordinary drawing
+    can have one too (two ends at one point, say): that is not reported, and move_out counts only new ones. A pair
+    that `faults` lists is left out."""
     nodes, strands, R, x, need = (band[k] for k in ("nodes", "strands", "R", "x", "need"))
     seen = {frozenset(pair_of(f)[1:]) for f in faults(band)}
     ends = {k: (s["src"][0], s["dst"][0]) for k, s in strands.items()}
@@ -428,7 +483,8 @@ def faults(band):
 
 
 def check(band):
-    """The drawing's faults as text, with what was relaxed and what a `row_offset` left too close (crowded)."""
+    """The drawing's faults as text, with what was relaxed and what a `switch_side` or `row_offset` left too
+    close (crowded)."""
     nodes, strands = band["nodes"], band["strands"]
 
     def name(k):
