@@ -103,6 +103,8 @@ def set_in(g, x, t, n0, cm_from_first, points_toward_first, names=(None, None), 
     end1 = (t["v"], t["vp"]) if t["u"] == n0 else (t["u"], t["up"])
     at = max(5.0, min(cm_from_first, t["cm"] - 5))
     g["edges"].remove(t)
+    if "district" in t:
+        g["nodes"][x]["district"] = t["district"]       # the switch lies where the track it is set in does
     p0, p1 = ("A", through) if points_toward_first else (through, "A")
     g["edges"].append(dict(t, id=t["id"] + "a", u=end0[0], up=end0[1], v=x, vp=p0, cm=round(at, 1),
                            names=[names[0]] if names[0] else t["names"]))
@@ -127,6 +129,8 @@ def grow(g, n, port, spec, template, count):
                                cm=spec.get("cm", 60.0), link=False, main=False))
         return
     x = new_switch(g, spec["switch"], spec.get("alias", spec["switch"]), spec["hand"])
+    if "district" in template:
+        g["nodes"][x]["district"] = template["district"]
     g["edges"].append(dict(template, id=f"n{count[0]}", u=n, up=port, v=x, vp="A", names=[], cm=25.0,
                            link=False, main=False))
     grow(g, x, "B", spec["b"], template, count)
