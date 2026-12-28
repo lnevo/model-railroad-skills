@@ -100,6 +100,34 @@ def points_on_straight(nodes, srow, nrow, end):
     return b in srow and srow[b] == nrow.get(n)
 
 
+def run_cells(nodes, strands, R, sid, opts, ladder, long=True):
+    """(columns of the slope at its left end, of the slope at its right end, least columns in all, drawn tight) of strand
+    `sid`, not a diagonal. `ladder`: rules.ladder_switches. `long`: a long track gets a level run that shows it as one;
+    without it only the name, the slopes and the hints say how short the track may be."""
+    srow, nrow, s = R["srow"], R["nrow"], strands[sid]
+    u, v = s["src"][0], s["dst"][0]
+    su = abs(srow[sid] - nrow[u]) if u in nrow else 0
+    sv = abs(srow[sid] - nrow[v]) if v in nrow else 0
+    h = max(name_cells(shown_name(s["name"], opts), opts), min(4, int(s["cm"] // 120)) if long else 0)
+    tight = any(hint_applies("shorten", h_, sid, s, nodes) for h_ in opts.get("shorten", ()))   # owner's hint: draw short
+    if tight:
+        h = 0
+    for hint in opts.get("min_cells", ()):              # owner's hint: give this run at least so many cells
+        if hint_applies("min_cells", hint, sid, s, nodes):
+            h = max(h, hint[2])
+    h += opts.get("_room", {}).get(s["edge"], 0)     # R12: cells claimed by labels that found no free position
+    if nodes[u]["kind"] == "end" or nodes[v]["kind"] == "end":
+        h = max(h, 1) + 1
+    if (su or sv) and not ({u, v} & ladder) and (points_on_straight(nodes, srow, nrow, s["src"])
+                                                or points_on_straight(nodes, srow, nrow, s["dst"])):
+        h = max(h, 1)               # a track sloping into a switch's points runs level a cell first, so the points
+        #                             stand in line with the straight leg drawn level beyond them (not a ladder's
+        #                             link: its rungs step one cell each, R6)
+    if nodes[u].get("sub") == "link" or nodes[v].get("sub") == "link":
+        h, tight = 1, True          # a connector gets one short level cell, never more
+    return su, sv, max(1, su + sv + h) + sum(nodes[t]["kind"] == "dx" for t in (u, v)), tight
+
+
 def place(nodes, strands, R, enclosed, opts, extra=(), relaxed=None, check=False, quick=False):
     """`relaxed`: None normally; a list when the first try did not settle, and then each diagonal's span is a least,
     not an exact count, and a turnback that is enclosed by the one it encloses is let go (each noted in the list).
@@ -107,7 +135,7 @@ def place(nodes, strands, R, enclosed, opts, extra=(), relaxed=None, check=False
     the slack; the test is the same one a full placement makes first. `quick`: do not spread the slack either, but
     return the least columns, each track that starts at an end drawn up to its switch: right, and fast, but not good
     looking."""
-    srow, nrow, diag = R["srow"], R["nrow"], R["diag"]
+    nrow, diag = R["nrow"], R["diag"]
     ladder = set(rules.ladder_switches(nodes, opts, strands))
     cons, need, weight = [], {}, []
     for sid, s in strands.items():
@@ -117,26 +145,7 @@ def place(nodes, strands, R, enclosed, opts, extra=(), relaxed=None, check=False
             cons += [(u, v, w)] if relaxed is not None else [(u, v, w), (v, u, -w)]
             need[sid] = (0, 0, w)
             continue
-        su = abs(srow[sid] - nrow[u]) if u in nrow else 0
-        sv = abs(srow[sid] - nrow[v]) if v in nrow else 0
-        h = max(name_cells(shown_name(s["name"], opts), opts), min(4, int(s["cm"] // 120)))   # a long track shows as a level run
-        tight = any(hint_applies("shorten", h_, sid, s, nodes) for h_ in opts.get("shorten", ()))   # owner's hint: draw short
-        if tight:
-            h = 0
-        for hint in opts.get("min_cells", ()):              # owner's hint: give this run at least so many cells
-            if hint_applies("min_cells", hint, sid, s, nodes):
-                h = max(h, hint[2])
-        h += opts.get("_room", {}).get(s["edge"], 0)     # R12: cells claimed by labels that found no free position
-        if nodes[u]["kind"] == "end" or nodes[v]["kind"] == "end":
-            h = max(h, 1) + 1
-        if (su or sv) and not ({u, v} & ladder) and (points_on_straight(nodes, srow, nrow, s["src"])
-                                                    or points_on_straight(nodes, srow, nrow, s["dst"])):
-            h = max(h, 1)               # a track sloping into a switch's points runs level a cell first, so the points
-            #                             stand in line with the straight leg drawn level beyond them (not a ladder's
-            #                             link: its rungs step one cell each, R6)
-        if nodes[u].get("sub") == "link" or nodes[v].get("sub") == "link":
-            h, tight = 1, True          # a connector gets one short level cell, never more
-        w = max(1, su + sv + h) + sum(nodes[t]["kind"] == "dx" for t in (u, v))
+        su, sv, w, tight = run_cells(nodes, strands, R, sid, opts, ladder)
         need[sid] = (su, sv, w)
         cons.append((u, v, w))
         cm = s["cm"] / (2 if "." in sid else 1)
