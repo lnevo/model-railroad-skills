@@ -82,17 +82,22 @@ class LooseParts(unittest.TestCase):
         self.assertEqual((g["nodes"]["S1"]["label"], g["nodes"]["S1"]["z"]), ("T10", 0.0))
 
 
-def drawn(switches, k=1.0, symbol=1.5, deg=10, half=7.0):
+def drawn(switches, k=1.0, symbol=1.5, deg=10, half=7.0, reach=1.0, last=None):
     """(export text, parts) of turnouts [(x, y, 1 or -1 for the way they face)], each leg run to its part's end. The
     export draws a turnout as a symbol `symbol` cm from centre to leg, whatever the part's size, at `k` times the usual
-    size."""
-    turn, px = math.radians(deg), plan_reader.PX_PER_CM * k
+    size. A part's diverging end lies `reach` times as far from its points as its straight end;
+    `last` is the last switch's angle, when not `deg` as the others'."""
+    px = plan_reader.PX_PER_CM * k
     out, parts = [], []
     for n, (x, y, d) in enumerate(switches):
-        def leg(r, at=(x, y), d=d):
+        turn = math.radians(deg if n != len(switches) - 1 or last is None else last)
+
+        def leg(r, at=(x, y), d=d, turn=turn):
             return {"A": (at[0] - d * r, at[1]), "B": (at[0] + d * r, at[1]),
                     "C": (at[0] + d * r * math.cos(turn), at[1] + r * math.sin(turn))}
         s, e = leg(symbol), leg(half)
+        far = 2 * half * reach
+        e["C"] = (e["A"][0] + d * far * math.cos(turn), e["A"][1] + far * math.sin(turn))
         out.append(f'<layoutturnout ident="S{n}" type="{"RH" if d > 0 else "LH"}_TURNOUT" blockname="T_0_Main" '
                    f'xcen="{x * px}" ycen="{y * px}" xb="{s["B"][0] * px}" yb="{s["B"][1] * px}" '
                    f'xc="{s["C"][0] * px}" yc="{s["C"][1] * px}"/>')
@@ -126,6 +131,26 @@ class DrawnSymbols(unittest.TestCase):
             for ways in ((1, 1), (1, -1), (-1, 1), (-1, -1)):
                 with self.subTest(dx=dx, ways=ways):
                     self.assert_own_numbers(far + [(600, 200, ways[0]), (600 + dx, 203.3, ways[1])])
+
+    def test_a_shallow_shelf_of_turnouts_whose_diverging_ends_reach_farther(self):
+        # the rows are so close that a centre off to one side of the turnouts skews the scale across them
+        for seed in range(4):
+            shelf = [(30 * i, (i * (3 + 2 * seed)) % 11, 1 if (i + seed) % 3 else -1) for i in range(8)]
+            for reach in (0.97, 1.02, 1.05):
+                with self.subTest(seed=seed, reach=reach):
+                    g = self.assert_own_numbers(shelf, reach=reach)
+                    self.assertIn("scale correction 1.0 1.0", g["notes"])
+
+    def test_neighbours_that_face_alike_are_not_swapped_for_a_few_degrees(self):
+        switches = [(0, 0, 1), (100, 40, 1), (230, 90, -1), (330, 10, 1), (600, 200, 1), (601.2, 200, 1)]
+        text, _ = drawn(switches, last=28)
+        parts = drawn(switches)[1]                  # each of the two last parts bends as its neighbour is drawn
+        parts[4] = drawn(switches, deg=14)[1][4]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "plan.xml"
+            path.write_text(text)
+            g = plan_reader.read(str(path), None, parts)
+        self.assertEqual((g["nodes"]["S4"]["label"], g["nodes"]["S5"]["label"]), ("T4", "T5"))
 
     def test_an_evenly_spaced_ladder_is_not_taken_at_half_its_size(self):
         ladder = [(30 * i, 8 * i, 1) for i in range(8)]
