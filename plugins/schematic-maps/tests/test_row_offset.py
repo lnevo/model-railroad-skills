@@ -276,6 +276,12 @@ def two_pieces():
 
 
 class AcrossPieces(unittest.TestCase):
+    def test_a_number_in_two_bands_is_said_in_the_log(self):
+        g = two_pieces()
+        log = built(g, {"row_offset": {"20": 1}}).log
+        self.assertEqual([x for x in log if "row_offset" in x],
+                         ["fx: row_offset 20 moves a switch of that number in each of Fx level and Fx level, piece 2"])
+
     def test_columns_that_cannot_be_placed_after_the_move_stop_and_drop_no_piece(self):
         from unittest import mock
         real_apply, real_place = offsets.apply, layout.place

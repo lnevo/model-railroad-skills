@@ -151,6 +151,11 @@ def build_input(graph, name, opts, tracks, log, milepost=None, prepared=None):
         log.append(f"{title}: {len(found)} drawing faults {[layout.describe_fault(f) for f in found]}"
                    + (f"; {len(band['relaxed'])} relaxed {band['relaxed']}" if band.get("relaxed") else "")
                    + (f"; {len(w)} warnings {w}" if w else ""))
+    for label in offsets.read(opts):
+        titles = [t for t, b, _ in out if offsets.switches_named(b["nodes"], label)]
+        line = f"{name}: row_offset {label} moves a switch of that number in each of {' and '.join(titles)}"
+        if len(titles) > 1 and line not in log:
+            log.append(line)
     if skipped:         # a switch in a piece that was not drawn cannot be asked of the checks below: leave it out, say so
         opts = without_switches(opts, skipped, log)
     draw.check_control_points(opts, out, name)
