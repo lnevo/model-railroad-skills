@@ -147,7 +147,7 @@ def build_input(graph, name, opts, tracks, log, milepost=None, prepared=None):
             for n, letter in direction.letters(band["nodes"], band["rail"]).items():
                 band["nodes"][n]["facing"] = letter
         out.append((title, band, opts))
-        found = layout.faults(band)
+        found = layout.faults(band) + band.get("crowded", [])
         log.append(f"{title}: {len(found)} drawing faults {[layout.describe_fault(f) for f in found]}"
                    + (f"; {len(band['relaxed'])} relaxed {band['relaxed']}" if band.get("relaxed") else "")
                    + (f"; {len(w)} warnings {w}" if w else ""))
