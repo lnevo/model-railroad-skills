@@ -14,7 +14,8 @@ import json
 import pickle
 from pathlib import Path
 
-from . import cache, columns, direction, draw, edits, layers, layout, mileposts, mirror, offsets, sides, stations
+from . import (along, cache, columns, direction, draw, edits, layers, layout, mileposts, mirror, offsets, sides,
+               stations)
 from .core import SchematicError, helix_order
 from .draw import DEFAULTS
 
@@ -117,7 +118,8 @@ def build_input(graph, name, opts, tracks, log, milepost=None, prepared=None):
     opts["helix_tracks"] = tracks
     offsets.check_labels(g["nodes"], opts, name)        # `row_offset`: its shape and its switches, before any layout
     sides.check_labels(g["nodes"], opts, name)          # `switch_side`, likewise
-    mirror.check_labels(g["nodes"], opts, name)         # and `mirror`
+    mirror.check_labels(g["nodes"], opts, name)         # `mirror`
+    along.check_labels(g["nodes"], opts, name)          # and `column_offset`
     rail = {}
     if opts.get("main_route") and (opts.get("facing_letters") or opts.get("direction_arrows")):
         rail, conflicts = direction.east(g, opts["main_route"], lambda r: edits.by_label(g, r))
@@ -132,16 +134,18 @@ def build_input(graph, name, opts, tracks, log, milepost=None, prepared=None):
         try:
             band = layout.layout(sub, opts, w)
         except SchematicError as e:
-            pinned = (offsets.RowOffsetError, sides.SwitchSideError, mirror.MirrorError)
+            pinned = (offsets.RowOffsetError, sides.SwitchSideError, mirror.MirrorError, along.ColumnOffsetError)
             if not sub.get("piece") or isinstance(e, pinned):       # the largest piece (or the only one)
                 raise                       # must draw, and a piece is never dropped because of one of these; a smaller
                 #                             piece that cannot be laid out is said in the log, and the other pieces draw
             lost = offsets.on_band(sub["nodes"], opts)      # a preference that goes undrawn with the piece: say so
             unturned = sides.on_band(sub["nodes"], opts)
             unmirrored = mirror.on_band(sub["nodes"], opts)
+            unslid = along.on_band(sub["nodes"], opts)
             log.append(f"{title}: not drawn, {e}" + "".join(
                 f"; its {key} for switch {', '.join(labels)} is not applied"
-                for key, labels in (("mirror", unmirrored), ("switch_side", unturned), ("row_offset", lost)) if labels))
+                for key, labels in (("mirror", unmirrored), ("switch_side", unturned), ("row_offset", lost),
+                                    ("column_offset", unslid)) if labels))
             skipped |= {str(d.get("label")) for d in sub["nodes"].values() if d["kind"] != "end" and d.get("label")}
             continue
         if milepost:
@@ -159,7 +163,8 @@ def build_input(graph, name, opts, tracks, log, milepost=None, prepared=None):
                    + (f"; {len(w)} warnings {w}" if w else ""))
     for key, verb, label in ([("mirror", "names", k) for k in mirror.read(opts)]
                              + [("switch_side", "turns", k) for k in sides.read(opts)]
-                             + [("row_offset", "moves", k) for k in offsets.read(opts)]):
+                             + [("row_offset", "moves", k) for k in offsets.read(opts)]
+                             + [("column_offset", "moves", k) for k in along.read(opts)]):
         titles = [t for t, b, _ in out if offsets.switches_named(b["nodes"], label)]
         line = f"{name}: {key} {label} {verb} a switch of that number in each of {' and '.join(titles)}"
         if len(titles) > 1 and line not in log:
@@ -344,7 +349,7 @@ def solve(inputs, data, preferences=True, hints=False):
             o["_mp_step"] = step
         logs[-1].append(f"mileposts: every {step:g} mile")
     grown = []
-    best = None
+    best = full = None
     for rnd in range(ROOM_ROUNDS + 1):
         # R12: a label with no free position claims a cell on its track, and that input is laid out again.
         sheet = Sheet(in_order(per, optlist), optlist[-1], [line for lg in logs for line in lg] + grown)
@@ -364,8 +369,15 @@ def solve(inputs, data, preferences=True, hints=False):
             for e in sorted(edges_):
                 room[e] = room.get(e, 0) + 1
             grown.append(f"R12 round {rnd + 1}: {inputs[i][1]} runs lengthened for labels: {', '.join(sorted(edges_))}")
-            logs[i] = []
-            per[i] = build_input(inputs[i][0], inputs[i][1], optlist[i], tracks, logs[i], posts[i], prepared[i])
+            was, logs[i] = logs[i], []
+            try:
+                per[i] = build_input(inputs[i][0], inputs[i][1], optlist[i], tracks, logs[i], posts[i], prepared[i])
+            except along.ColumnOffsetError as e:        # the room for labels took the columns a number asks for
+                full, logs[i] = e, was
+                break
+        if full:
+            sheet.log.append(f"R12 round {rnd + 1} not kept, the earlier drawing stands: {full}")
+            break
     left, sheet = best
     sheet.optlist = optlist             # each input's options, which its bands hold: retitle updates them
     if left:
