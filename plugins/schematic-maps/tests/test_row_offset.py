@@ -187,6 +187,16 @@ class Stops(unittest.TestCase):
     def test_a_switch_whose_far_side_joins_back_to_the_slope(self):
         self.stops(loop(), {"row_offset": {"20": 1}}, r"switch 20: what hangs off it joins back to the track its slope leaves")
 
+    def test_a_from_that_is_misshapen_or_no_switch_of_the_input(self):
+        self.stops(branches(), {"row_offset": {"20": {"rows": 1, "from": "10", "x": 2}}}, r'switch 20: an object value holds "rows" and "from" only')
+        self.stops(branches(), {"row_offset": {"20": {"rows": 1, "from": ""}}}, r'switch 20: "from" must be a switch label')
+        self.stops(branches(), {"row_offset": {"20": {"rows": 1.5, "from": "10"}}}, r"switch 20: rows must be a whole number")
+        self.stops(branches(), {"row_offset": {"20": {"rows": 1, "from": "99"}}}, r'fx: row_offset for switch 20 names switch 99 in "from", which this input does not have')
+
+    def test_a_from_that_is_not_where_the_slope_comes_from(self):
+        self.stops(branches(), {"row_offset": {"20": {"rows": 1, "from": "30"}}},
+                   r'switch 20: no sloped track into it comes from switch 30, its "from"; the sloped tracks into it come from switch 10')
+
     def test_an_error_is_raised_before_any_layout_for_a_bad_shape(self):
         from unittest import mock
         with mock.patch.object(layout, "layout", side_effect=AssertionError("laid out")):
@@ -207,10 +217,37 @@ class Moving(unittest.TestCase):
 
     def test_a_part_moved_under_row_zero_brings_the_whole_band_up(self):
         R, nodes, strands = self.made()
-        out = offsets.apply(R, nodes, strands, [("n", "n", 2)])
+        out = offsets.apply(R, nodes, strands, [("n", "n", 2, None)])
         self.assertEqual(out["nrow"], dict(m=4, n=1, p=1, q=0))        # n, p, q two rows further down, m and its main two up
         self.assertEqual(out["srow"], dict(s=1, b=1, c=0, main=4))
         self.assertEqual(R["nrow"], dict(m=2, n=1, p=1, q=0))           # the rows given are not changed
+
+    def two_slopes(self):
+        """As `made`, but n's sloped leg c runs level on n's row to switch k (row 0) and slopes there, and s is a
+        diagonal: both s (from m) and c (from k) are level at n and sloped at their other switch."""
+        R, nodes, strands = self.made()
+        nodes.update(k=dict(kind="switch", label="k"), q=dict(kind="end", label="q"))
+        strands.update(c=dict(src=("n", "C"), dst=("k", "A")), d=dict(src=("k", "B"), dst=("q", "E")))
+        R = dict(R, srow=dict(b=1, c=1, d=0, main=2), nrow=dict(m=2, n=1, p=1, k=0, q=0), diag={"s"})
+        return R, nodes, strands
+
+    def test_two_slopes_into_a_switch_stop_and_name_both(self):
+        R, nodes, strands = self.two_slopes()
+        with self.assertRaisesRegex(offsets.RowOffsetError, r'switch n: 2 sloped tracks run into it, from switch k and m, '
+                                    r'so it cannot say which track to move away from; say which, as \{"n": \{"rows": 1, "from": "'):
+            offsets.apply(R, nodes, strands, [("n", "n", 1, None)])
+
+    def test_from_says_which_of_two_slopes(self):
+        R, nodes, strands = self.two_slopes()
+        out = offsets.apply(R, nodes, strands, [("n", "n", 1, "m")])       # away from m: n and all beyond it, k included
+        self.assertEqual(out["nrow"], dict(m=3, n=1, p=1, k=0, q=0))
+        self.assertEqual(out["srow"], dict(b=1, c=1, d=0, main=3))
+        with self.assertRaisesRegex(offsets.RowOffsetError, r'switch n: no sloped track into it comes from switch p, its "from"'):
+            offsets.apply(R, nodes, strands, [("n", "n", 1, "p")])
+
+    def test_a_from_on_a_switch_with_one_slope_draws_as_the_rows_alone(self):
+        self.assertEqual(where(solve(branches(), row_offset={"20": {"rows": 1, "from": "10"}})),
+                         where(solve(branches(), row_offset={"20": 1})))
 
     def test_nothing_wanted_gives_the_same_rows(self):
         R, nodes, strands = self.made()
