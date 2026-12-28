@@ -265,13 +265,76 @@ class DrawnAsWithoutIt(unittest.TestCase):
         out = solve(made_up(spec), row_offset={"3": 1})
         self.assertEqual(len(layout.check(out)), 1)   # under the settled rules alone, four faults
 
+    def test_two_tracks_that_did_not_move_are_not_put_on_each_other(self):
+        """From the settled rules and from none alike, a track or turnback off the part is put on another one there."""
+        for spec, wanted, part in (
+                ("1A-2A 50,1C-3A 300,2B-4A 50,2C-4B 30,1B-e0 300,3B-e1 100,3C-e2 200,4C-e3 30", {"3": 2}, {"3", "e1", "e2"}),
+                ("1A-2B 300,1B-3A 50,3C-4A 30,2C-5C 30,1C-e0 200,2A-e1 200,3B-e2 30,4B-e3 50,4C-e4 30,5A-e5 300,5B-e6 200",
+                 {"4": 1}, {"4", "e3", "e4"})):
+            with self.subTest(spec=spec):
+                self.assertEqual(layout.check(solve(made_up(spec))), [])
+                out = solve(made_up(spec), row_offset=wanted)
+                self.assertEqual(layout.faults_outside(layout.faults(out), out["strands"], part), set())
+                self.assertTrue(layout.check(out))      # the moved part's own faults stay, and are reported
+
+    def test_the_held_columns_are_placed_in_one_round(self):
+        """A second round would add the rules that clear the part's faults, and put two tracks off the part together."""
+        out = solve(made_up("1C-2C 100,1B-3C 100,2A-4A 50,4C-5B 50,2B-6C 30,6B-7A 100,1A-e0 300,3A-e1 200,3B-e2 50,"
+                            "4B-e3 200,5A-e4 200,5C-e5 50,6A-e6 300,7B-e7 50,7C-e8 30"), row_offset={"5": 1})
+        self.assertEqual(layout.faults_outside(layout.faults(out), out["strands"], {"5", "e4", "e5"}), set())
+
+    def with_ends(self, spec, wanted, subs=None, west=None):
+        """`spec` with these ends made connectors and the track to end `west` the declared west end, `wanted` moved."""
+        g, opts = made_up(spec), dict(sheet.DEFAULTS, row_offset=wanted)
+        for n, sub in (subs or {}).items():
+            g["nodes"][n].update(sub=sub, to="X")
+        if west:
+            next(e for e in g["edges"] if e["v"] == west)["names"] = ["West"]
+            opts["left_end"] = "West"
+        return layout.layout(g, opts, [])
+
+    def test_two_ends_on_one_point_do_not_win_over_a_fault_that_is_reported(self):
+        out = self.with_ends("1B-2C 30,2A-3C 30,1C-e0 400,3B-e1 300,3A-e2 200,1A-e3 30,2B-e4 300", {"1": 1}, west="e3")
+        at = where(out)
+        self.assertNotEqual(at["e0"], at["e1"])
+        self.assertEqual([f.split(":")[0] for f in layout.check(out)], ["on top of each other"])
+
+    def test_a_connector_on_another_track_does_not_win_over_a_fault_that_is_reported(self):
+        out = self.with_ends("1C-2B 200,1B-3B 400,3C-4B 30,2A-5C 300,4C-e0 400,1A-e1 100,5B-e2 400,5A-e3 30,3A-e4 30,"
+                             "4A-e5 50,2C-e6 200", {"2": 1},
+                             dict(e0="helix", e1="helix", e5="helix", e2="link", e3="link"))
+        at = where(out)
+        self.assertNotEqual(at["e1"], at["e2"])
+        self.assertEqual([f.split(":")[0] for f in layout.check(out)], ["cross"])
+
+    def test_ends_that_do_meet_and_a_connector_without_room_are_reported(self):
+        out = self.with_ends("1B-2C 30,2B-3A 30,2A-4C 300,1C-e0 50,4B-e1 200,4A-e2 300,3B-e3 30,3C-e4 300,1A-e5 200",
+                             {"1": 1}, dict(e0="link", e3="link", e4="helix", e5="helix"), "e1")
+        self.assertEqual((where(out)["e0"], layout.faults(out)), (where(out)["e2"], []))
+        self.assertEqual(layout.check(out), ["meet at one point: track end-1 and track 4-end near column 3, row 2"])
+        out = self.with_ends("1C-2C 300,1A-3C 200,2B-4B 30,3A-5B 30,2A-e0 300,5A-e1 30,4C-e2 300,1B-e3 300,3B-e4 100,"
+                             "5C-e5 50,4A-e6 200", {"1": 1}, dict(e0="link", e1="helix", e4="link", e5="link"), "e3")
+        self.assertEqual(layout.check(out), ["no room for a connector: track 2-end and track end-3 near column 4, row 3"])
+
+    def test_the_sheet_log_and_report_say_that_ends_meet(self):
+        g = made_up("1B-2C 30,2B-3A 30,2A-4C 300,1C-e0 50,4B-e1 200,4A-e2 300,3B-e3 30,3C-e4 300,1A-e5 200")
+        for n, sub in dict(e0="link", e3="link", e4="helix", e5="helix").items():
+            g["nodes"][n].update(sub=sub, to="X")
+        g["edges"][4]["names"] = ["West"]
+        s = built(g, {"row_offset": {"1": 1}, "left_end": "West"})
+        self.assertTrue(any("1 drawing faults ['meet at one point: t3 / t5']" in x for x in s.log), s.log)
+        self.assertEqual(len([f for f in report.run(s)[s.bands[0][0]]["faults"] if f.startswith("meet at one point")]), 1)
+
     def test_a_part_that_goes_past_the_declared_west_end_is_warned_of(self):
-        g = made_up("1B-3C 50,1A-2A 200,1C-2B 400,3B-e0 30,2C-e1 300,3A-e2 200")
+        g = made_up("1A-2C 50,1C-3B 200,3C-4C 30,1B-e0 400,2A-e1 400,2B-e2 300,3A-e3 300,4A-e4 50,4B-e5 400")
         g["edges"][3]["names"] = ["West"]
         opts = dict(sheet.DEFAULTS, left_end="West")
         plain, moved = [], []
-        layout.layout(g, opts, plain)
-        layout.layout(g, dict(opts, row_offset={"1": 1}), moved)
+        before = where(layout.layout(g, opts, plain))
+        after = where(layout.layout(g, dict(opts, row_offset={"4": 1}), moved))
+        ends = [e for e in before if e.startswith("e")]
+        self.assertEqual(min(ends, key=lambda e: before[e][0]), "e0")       # the declared end is the leftmost
+        self.assertTrue(any(after[e][0] < after["e0"][0] for e in ("e4", "e5")), after)     # until switch 4's part moves
         self.assertEqual([w for w in plain if "row_offset" in w], [])
         self.assertEqual(len([w for w in moved if "row_offset: the moved part goes past an end" in w]), 1, moved)
 
@@ -297,7 +360,8 @@ class AcrossPieces(unittest.TestCase):
         real_apply, real_place = offsets.apply, layout.place
 
         def marked(R, nodes, strands, wanted):
-            return dict(real_apply(R, nodes, strands, wanted), moved=True) if wanted else R
+            rows, moved = real_apply(R, nodes, strands, wanted)
+            return dict(rows, moved=True), moved
 
         def place(nodes, strands, R, *args, **kw):
             if R.get("moved"):
@@ -340,7 +404,8 @@ class Moving(unittest.TestCase):
 
     def test_a_part_moved_under_row_zero_brings_the_whole_band_up(self):
         R, nodes, strands = self.made()
-        out = offsets.apply(R, nodes, strands, [("n", "n", 2, None)])
+        out, moved = offsets.apply(R, nodes, strands, [("n", "n", 2, None)])
+        self.assertEqual(moved, {"n", "p", "q"})
         self.assertEqual(out["nrow"], dict(m=4, n=1, p=1, q=0))        # n, p, q two rows further down, m and its main two up
         self.assertEqual(out["srow"], dict(s=1, b=1, c=0, main=4))
         self.assertEqual(R["nrow"], dict(m=2, n=1, p=1, q=0))           # the rows given are not changed
@@ -362,7 +427,8 @@ class Moving(unittest.TestCase):
 
     def test_from_says_which_of_two_slopes(self):
         R, nodes, strands = self.two_slopes()
-        out = offsets.apply(R, nodes, strands, [("n", "n", 1, "m")])       # away from m: n and all beyond it, k included
+        out, moved = offsets.apply(R, nodes, strands, [("n", "n", 1, "m")])       # away from m: n and all beyond it, k included
+        self.assertEqual(moved, {"n", "p", "k", "q"})
         self.assertEqual(out["nrow"], dict(m=3, n=1, p=1, k=0, q=0))
         self.assertEqual(out["srow"], dict(b=1, c=1, d=0, main=3))
         with self.assertRaisesRegex(offsets.RowOffsetError, r'switch n: no sloped track into it comes from switch p, its "from"'):
@@ -374,7 +440,9 @@ class Moving(unittest.TestCase):
 
     def test_nothing_wanted_gives_the_same_rows(self):
         R, nodes, strands = self.made()
-        self.assertIs(offsets.apply(R, nodes, strands, []), R)
+        out, moved = offsets.apply(R, nodes, strands, [])
+        self.assertIs(out, R)
+        self.assertEqual(moved, set())
 
 
 if __name__ == "__main__":

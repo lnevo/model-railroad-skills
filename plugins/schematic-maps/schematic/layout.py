@@ -96,17 +96,21 @@ def layout(g, opts, warnings):
 def move_out(band, g, opts, warnings):
     """The finished drawing with each `row_offset` switch and what hangs off it moved out (offsets.apply). Only the
     columns are placed again: the orientation and the rows are the ones the search chose, so a fault the move makes
-    stays on the band and is reported. They are placed under the column rules the search settled with, which keep
-    apart tracks the move does not touch, and again from no rules; the drawing with fewer ends out of place, then
-    fewer faults, is kept (the first on a tie). RowOffsetError when the drawing cannot take the preference."""
+    stays on the band and is reported. They are placed three times: under the column rules the search settled with,
+    from no rules, and with every node that did not move held at its column distances from the others (hold_still).
+    The drawing with fewer ends out of place, then fewer new faults between two tracks that did not move, then fewer
+    faults, is kept (the first on a tie). What `faults` does not count and the drawing made without the key does not
+    have (crowded) counts as a fault here, and is left on the band as "crowded" for the report. RowOffsetError when the drawing cannot take the preference."""
     order, enclosed, ev, notes, relaxed, rules_kept, rules_refused = band.pop("placing")
     nodes, strands = band["nodes"], band["strands"]
     wanted = offsets.resolve(nodes, opts)
     if not wanted:
         return band
-    R = offsets.apply(band["R"], nodes, strands, wanted)
-    def placed(xcons, refused):
-        for _ in range(12):
+    R, away = offsets.apply(band["R"], nodes, strands, wanted)
+    known, crowd = faults_outside(faults(band), strands, away), {pair_of(f) for f in crowded(band, order)}
+
+    def placed(xcons, refused, rounds=12):
+        for _ in range(rounds):
             x, need, rel, xcons = hold_columns(nodes, strands, R, enclosed, opts, xcons, refused,
                                                list(notes) if relaxed else None)
             out = dict(band, R=R, x=x, need=need, relaxed=list(rel or []))
@@ -114,23 +118,76 @@ def move_out(band, g, opts, warnings):
             if not more:
                 break
             xcons |= more
-        return out
+        new = [f for f in crowded(out, order) if pair_of(f) not in crowd]
+        return dict(out, crowded=new) if new else out
+
+    def score(t):
+        found = faults(t) + t.get("crowded", [])
+        return (end_violations(nodes, t["x"], g, opts), len(faults_outside(found, strands, away) - known),
+                len(found) + len(t["relaxed"]))
 
     tries, failed = [], None
-    for start in ((rules_kept, rules_refused), (set(), set())):
+    # one round only for the held start: the rules that clear a fault of the moved part push the held tracks about again
+    for kept, refused, rounds in ((rules_kept, rules_refused, 12), ((), (), 12), (hold_still(band["x"], away), (), 1)):
         try:
-            tries.append(placed(set(start[0]), set(start[1])))
+            tries.append(placed(set(kept), set(refused), rounds))
         except Unsettled as e:
             failed = e
     if not tries:
         named = " and ".join(label for _, label, _, _ in wanted)
         raise offsets.RowOffsetError(f"row_offset for switch {named}: with the part moved out the columns cannot "
                                      f"be placed: {failed}") from failed
-    out = min(tries, key=lambda t: (end_violations(nodes, t["x"], g, opts), len(faults(t)) + len(t["relaxed"])))
+    out = min(tries, key=score)
     if end_violations(nodes, out["x"], g, opts) > end_violations(nodes, band["x"], g, opts):
         warnings.append("row_offset: the moved part goes past an end that a preference places (the west end, or a "
                         "helix end's side)")
     return out
+
+
+def hold_still(x, away):
+    """Column rules (as columns.place takes them) that keep every node of `x` not in `away` at its column distances
+    from the others: each and the next one along, held both ways."""
+    still = sorted((n for n in x if n not in away), key=lambda n: (x[n], n))
+    return {rule for a, b in zip(still, still[1:]) for rule in ((a, b, x[b] - x[a]), (b, a, x[a] - x[b]))}
+
+
+def pair_of(f):
+    """A fault without its place: (kind, id, id)."""
+    return f[0], f[1], f[3]
+
+
+def faults_outside(found, strands, away):
+    """Those of the faults `found` between two tracks (or turnbacks) that touch no node of `away`: {(kind, id, id)}."""
+    def outside(k):
+        return away.isdisjoint((strands[k]["src"][0], strands[k]["dst"][0]) if k in strands else (k,))
+
+    return {pair_of(f) for f in found if outside(f[1]) and outside(f[3])}
+
+
+def crowded(band, order):
+    """What `faults` does not count, in its form: two tracks that meet end to end at one point though they do not join
+    there, and two runs on one row without the room a connector's circle takes. The column rules keep these apart
+    (column_holds), so only a drawing placed without all of them has one. A pair that `faults` lists is left out."""
+    nodes, strands, R, x, need = (band[k] for k in ("nodes", "strands", "R", "x", "need"))
+    seen = {frozenset(pair_of(f)[1:]) for f in faults(band)}
+    ends = {k: (s["src"][0], s["dst"][0]) for k, s in strands.items()}
+    at = collections.defaultdict(list)
+    for n in sorted(R["nrow"]):
+        at[x[n], R["nrow"][n]].append(n)
+    found = []
+    for p, here in sorted(at.items()):
+        for n, m in itertools.combinations(here, 2):
+            pairs = [(k1, k2) for k1 in sorted(strands) for k2 in sorted(strands)
+                     if n in ends[k1] and m in ends[k2] and k1 != k2]
+            if pairs and not any(frozenset(q) in seen for q in pairs):
+                found.append(("meet at one point", *(v for k in sorted(pairs[0]) for v in (k, (p, p)))))
+    seen |= {frozenset(pair_of(f)[1:]) for f in found}
+    sp = spans(nodes, strands, R, x, need)
+    for pair in sorted(map(sorted, overlaps(nodes, strands, R, x, need, order))):
+        if frozenset(pair) not in seen:
+            p = (max(sp[k][0] for k in pair), R["srow"][pair[0]])
+            found.append(("no room for a connector", *(v for k in pair for v in (k, (p, p)))))
+    return found
 
 
 def hold_columns(nodes, strands, R, enclosed, opts, xcons, refused, rel):
@@ -371,6 +428,7 @@ def faults(band):
 
 
 def check(band):
+    """The drawing's faults as text, with what was relaxed and what a `row_offset` left too close (crowded)."""
     nodes, strands = band["nodes"], band["strands"]
 
     def name(k):
@@ -380,6 +438,6 @@ def check(band):
         return (s["name"] or "track") + " " + "-".join(nodes[n].get("label") or "end" for n in (s["src"][0], s["dst"][0]))
 
     return sorted(band.get("relaxed", ())) + sorted({f"{kind}: {name(k1)} and {name(k2)} near column {a[0]:.0f}, row {a[1]:.0f}"
-                   for kind, k1, (a, _), k2, _ in faults(band)})
+                   for kind, k1, (a, _), k2, _ in faults(band) + band.get("crowded", [])})
 
 
