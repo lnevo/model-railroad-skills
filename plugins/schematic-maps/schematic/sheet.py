@@ -131,8 +131,8 @@ def build_input(graph, name, opts, tracks, log, milepost=None, prepared=None):
             band = layout.layout(sub, opts, w)
         except SchematicError as e:
             if not sub.get("piece") or isinstance(e, offsets.RowOffsetError):   # the largest piece (or the only one)
-                raise                       # must draw, and a `row_offset` is never dropped with a piece; a smaller piece
-                #                             that cannot be laid out is said in the log, and the other pieces still draw
+                raise                       # must draw, and a piece is never dropped because of a `row_offset`; a smaller
+                #                             piece that cannot be laid out is said in the log, and the other pieces draw
             log.append(f"{title}: not drawn, {e}")
             skipped |= {str(d.get("label")) for d in sub["nodes"].values() if d["kind"] != "end" and d.get("label")}
             continue

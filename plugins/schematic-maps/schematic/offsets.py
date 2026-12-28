@@ -5,18 +5,18 @@
 A switch reached by a sloped track sits that many rows further from the track the slope leaves, on the side the rules
 already chose. The slope is drawn that many rows longer (at 45 degrees, so that many columns longer too), and every
 track, switch, bumper and turnback beyond the switch moves with it: the rows of the part that hangs off the switch
-all change by the offset, and the columns are then placed as for any other rows (columns.place), so what is beyond
-moves along. Nothing else is touched: the rows the search chose for the rest of the band stay.
+all change by the offset, and the columns are then placed again (columns.place), so what is beyond moves along.
+The band is first drawn as if the preference were not there: which way its switches face and the rows of the rest of it
+are the same with the key and without.
 
-It is applied to the rows the search chose, before the columns are placed (layout.layout_one), so the clash checks,
-the fault report, station bars and labels all see the moved part. As with other hints, a value that causes a fault
-(a track now crossing or lying on another) is reported, not refused.
+It is applied to the finished rows, before the columns are placed again (layout.move_out), so the column holds, the
+fault report, station bars and labels all see the moved part. As with other hints, a value that causes a fault (a track
+now crossing or lying on another) is reported, not refused.
 
 The slope a switch is "reached by" is the one track into it that is level at the switch and sloped at the switch
 at its other end. A switch with no such track (every track into it is level with it: it is on the row of the track it
 joins), or with two, or one whose far side joins back to the slope's other end (a loop: the part cannot move as a unit)
-stops with an error naming the switch; the orientation that cannot take it is dropped, and the run stops only when no
-orientation can (layout.layout).
+stops with an error naming the switch, as judged on the drawing made without the preference.
 
 Where two such tracks run into a switch (it is level with a track to one switch and a slope comes in from another, so
 either could be the one it hangs off), the value says which: `"row_offset": {"20": {"rows": 1, "from": "14"}}` moves

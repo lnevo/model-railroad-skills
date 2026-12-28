@@ -49,6 +49,26 @@ def loop():
                   ("30", "B", "x2", "E", 300, True)], ["10", "20", "30"], ["w", "x1", "x2"])
 
 
+def made_up(spec):
+    """A graph from "1B-2C 30,..." (switch 1's leg B to switch 2's leg C, 30 cm); e0, e1 and so on are track ends."""
+    tracks, switches, ends = [], set(), set()
+    for item in spec.split(","):
+        pair, cm = item.split()
+        track = []
+        for x in pair.split("-"):
+            end = x.startswith("e")
+            (ends if end else switches).add(x if end else x[:-1])
+            track += [x, "E"] if end else [x[:-1], x[-1]]
+        tracks.append((*track, float(cm), False))
+    return graph(tracks, sorted(switches), sorted(ends))
+
+
+def rows_and_facing(band):
+    """({switch or end: row}, {strand: (from port, to port)}): what `row_offset` leaves alone outside the moved part."""
+    return ({name: row for name, (_, row) in where(band).items()},
+            {sid: (s["src"], s["dst"]) for sid, s in band["strands"].items()})
+
+
 def solve(g, **prefs):
     """The band of `g` laid out with these layer 3 preferences (the way the sheet does: options, then layout)."""
     return layout.layout(g, dict(sheet.DEFAULTS, **prefs), [])
@@ -202,6 +222,73 @@ class Stops(unittest.TestCase):
         with mock.patch.object(layout, "layout", side_effect=AssertionError("laid out")):
             self.stops(branches(), {"row_offset": {"20": 1.5}}, "whole number")
             self.stops(branches(), {"row_offset": {"99": 1}}, "does not have")
+
+
+class DrawnAsWithoutIt(unittest.TestCase):
+    """Which way the switches face, and the rows outside the moved part, are those of the drawing without the key."""
+
+    def compare(self, spec, label, moved):
+        plain = solve(made_up(spec))
+        out = solve(made_up(spec), row_offset={label: 1})
+        (rows0, facing0), (rows1, facing1) = rows_and_facing(plain), rows_and_facing(out)
+        self.assertEqual(layout.check(plain), [])
+        self.assertEqual(facing1, facing0)
+        self.assertEqual({n: rows1[n] - rows0[n] for n in rows0 if rows1[n] != rows0[n]}, moved)
+        return out
+
+    def test_a_switch_that_a_search_round_puts_level_is_not_refused(self):
+        out = self.compare("1B-2C 30,1C-3B 100,2A-1A 300,3A-e0 50,3C-e1 400,2B-e2 200", "3", {"3": 1, "e0": 1, "e1": 1})
+        self.assertEqual(layout.check(out), [])
+
+    def test_no_other_way_of_facing_the_switches_is_taken(self):
+        out = self.compare("1C-2A 300,1B-3B 30,1A-e0 200,2B-e1 200,3A-e2 200,3C-e3 50,2C-e4 200", "2",
+                           {"2": 1, "e1": 1, "e4": 1})
+        self.assertEqual(layout.check(out), [])
+
+    def test_a_value_that_causes_a_fault_keeps_the_fold_and_is_reported(self):
+        out = self.compare("1B-2A 100,2C-3A 300,1C-4A 100,4B-e0 400,1A-e1 200,2B-e2 400,3C-e3 50,3B-e4 400,4C-e5 400",
+                           "3", {"3": 1, "e3": 1, "e4": 1})
+        self.assertTrue(layout.check(out))
+
+    def test_a_part_that_goes_past_the_declared_west_end_is_warned_of(self):
+        g = made_up("1A-2B 400,2C-3B 300,2A-4C 100,1B-e0 100,1C-e1 50,3A-e2 30,3C-e3 300,4A-e4 100,4B-e5 300")
+        g["edges"][4]["names"] = ["West"]
+        opts = dict(sheet.DEFAULTS, left_end="West")
+        plain, moved = [], []
+        layout.layout(g, opts, plain)
+        layout.layout(g, dict(opts, row_offset={"3": 2}), moved)
+        self.assertEqual([w for w in plain if "row_offset" in w], [])
+        self.assertEqual(len([w for w in moved if "row_offset: the moved part goes past an end" in w]), 1, moved)
+
+
+def two_pieces():
+    """Two tracks that do not join, each as `branches` with a switch numbered 20; the second piece's ids start "b"."""
+    g, b = branches(), branches()
+    g["nodes"].update({"b" + n: dict(d, label="b" + n if d["label"] and n != "20" else d["label"])
+                       for n, d in b["nodes"].items()})
+    g["edges"] += [dict(e, id="b" + e["id"], u="b" + e["u"], v="b" + e["v"]) for e in b["edges"]]
+    return g
+
+
+class AcrossPieces(unittest.TestCase):
+    def test_columns_that_cannot_be_placed_after_the_move_stop_and_drop_no_piece(self):
+        from unittest import mock
+        real_apply, real_place = offsets.apply, layout.place
+
+        def marked(R, nodes, strands, wanted):
+            return dict(real_apply(R, nodes, strands, wanted), moved=True) if wanted else R
+
+        def place(nodes, strands, R, *args, **kw):
+            if R.get("moved"):
+                raise layout.Unsettled("columns: constraints do not settle")
+            return real_place(nodes, strands, R, *args, **kw)
+
+        g = two_pieces()
+        g["nodes"]["20"]["label"] = "19"        # only the smaller piece has a switch 20
+        with mock.patch.object(offsets, "apply", marked), mock.patch.object(layout, "place", place), \
+                self.assertRaisesRegex(offsets.RowOffsetError,
+                                       r"switch 20: with the part moved out the columns cannot be placed"):
+            built(g, {"row_offset": {"20": 1}})
 
 
 class Moving(unittest.TestCase):
