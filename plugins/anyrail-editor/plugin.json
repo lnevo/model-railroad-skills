@@ -1,8 +1,8 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "anyrail-editor",
-  "version": "0.1.0",
-  "description": "Inspect AnyRail layers, rename a layer in a new copy and replay reference track edits.",
+  "version": "0.1.1",
+  "description": "Inspect and rename AnyRail layers, save and apply visibility presets, edit scenery corners and replay reference track edits.",
   "author": {
     "name": "lnevo"
   },

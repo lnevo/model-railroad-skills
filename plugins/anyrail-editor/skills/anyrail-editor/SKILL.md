@@ -1,6 +1,6 @@
 ---
 name: anyrail-editor
-description: Inspect layers, save or apply visibility presets, or rename one layer in a copy of a native AnyRail .any track plan. Includes experimental track construction recipes for exact test inputs.
+description: Inspect layers, save or apply visibility presets, or rename one layer in a copy of a native AnyRail .any track plan. Read and edit sharp, round or curved corners in individual scenery records. Includes experimental track construction recipes for exact test inputs.
 ---
 
 Use Python 3.11+ from the plugin directory two levels above this skill.
@@ -16,3 +16,8 @@ For the two validated grade trials, run `python3 recipes/grades.py INPUT.any OUT
 For visibility, export with `python3 editor.py visible PLAN.any > original.json`.
 Review the exact layer names, then run `python3 editor.py view PLAN.any preset.json COPY.any`.
 The list replaces all visibility settings. Read EDITING.md before changing scenery, track geometry, sections or connections.
+
+For individual scenery records, use `corner_modes` and `with_corners` from
+`recipes/scenery.py` in XY definition order. Use 0 for sharp, 1 for round and
+2 for curved. For new points, pass `corners=` to `shape` explicitly. Check the
+edited record and its surroundings in AnyRail. Archive insertion is separate.

@@ -1,4 +1,4 @@
-# AnyRail editor 0.1.0
+# AnyRail editor 0.1.1
 
 Experimental Python 3.11+ utility for the observed Boost archive variant of native AnyRail plans.
 Run from this folder. Keep the original and review each output in AnyRail.
@@ -35,7 +35,7 @@ with assertions enabled. Never change the digest to accept another file.
 
 The recipes encode observed record layouts, connection references, and part-specific geometry.
 They do not implement general component insertion, deletion, or conversion of drawings.
-The synthetic unit tests cover the layer commands. Reference replays require local files.
+Synthetic tests cover layer commands and individual scenery records. Reference replays require local files.
 
 ### Grade validation
 
@@ -51,5 +51,29 @@ implement vertical easing or set a production layout profile.
 Run `python3 editor.py visible layout.any > original.json` to save visible names.
 Edit a copy of that JSON list. Apply with `python3 editor.py view layout.any chosen.json review.any`.
 The command hides all unlisted layers. Unknown, duplicate and empty selections fail.
-See [editing notes](EDITING.md) for
-the scenery record builder, archive checks and desktop validation procedure.
+
+Use `recipes/scenery.py` with one complete native surface or multiline record.
+For example, to round the second point of a three-point line while preserving its style,
+pass the record bytes to the following function.
+
+```python
+from recipes.scenery import ROUND, corner_modes, with_corners
+
+
+def round_second(record):
+    modes = list(corner_modes(record))
+    modes[1] = ROUND
+    return with_corners(record, modes)
+```
+
+For new geometry, `shape(..., corners=[0, 1, 2])` assigns a sharp, round and curved
+corner to three successive points. Supply one integer per new XY point. Omitting
+`corners` is safe only with an all-sharp template. A template with bends requires
+an explicit list, even if you want to make all the new points sharp.
+
+The recipe checks the record type, length and point count. It requires zero at
+offset 10, tag 53 on every point and reference, and a table header containing
+the count followed by zero. It rejects missing or duplicate point references
+and unknown corner values. These helpers operate on individual records.
+See the [editing notes](EDITING.md#scenery-workflow) for handle allocation,
+archive insertion and desktop checks.

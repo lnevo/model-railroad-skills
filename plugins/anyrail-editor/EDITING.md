@@ -34,9 +34,53 @@ layer, section and geometry changes against the last desktop-confirmed copy.
 
 ## Scenery workflow
 
-Keep private plans out of Git. Use recipes/scenery.py for individual records only. Supply a complete known-good
-template from the matching archive. A road deck uses a surface, edge lines and dashes
-use multilines. Sample along cumulative length so paint follows bends. For example,
+Keep private plans out of Git. Use `recipes/scenery.py` on one complete record
+from the same archive variant. A road deck uses a surface. Edge lines and dashes
+use multilines.
+
+### Corner settings
+
+| Value | Constant | Appearance in the desktop test |
+| --- | --- | --- |
+| 0 | `SHARP` | Straight segments meet at the point |
+| 1 | `ROUND` | A broad, rounded turn |
+| 2 | `CURVED` | A bend that stays closer to the point in the test |
+
+Use `corner_modes(record)` to read the modes in XY definition order. A reference
+can appear in a different position, so the recipe matches it by point handle.
+`with_corners(record, modes)` returns a copy with only those fields changed.
+Pass the complete ordered sequence, including endpoints. Keep square ends at
+road joints and use the same controls on paired lines. Check the result in
+AnyRail. The desktop test showed how each mode looks. The exact radius
+calculation remains unverified.
+
+For a new record, use `shape(template, points, handle, serial, elevation, rgb,
+width=None, corners=modes)`. Omit the width for a surface. Set a positive
+width in native units for a multiline. Coordinates and elevation are in inches.
+Specify one mode per new point. If the template has a bend, omitting `corners`
+raises `ValueError` to prevent silently straightening it. An all-sharp template
+defaults to all sharp points.
+
+### Template checks
+
+All three helpers validate the following fields before returning a result.
+Offsets start at zero within the record. Here N is the template point count.
+
+| Field | Expected value |
+| --- | --- |
+| Code at 0 | 103 for a surface or 49 for a multiline |
+| Eight bytes at 10 | Zero |
+| Count at 26 and record length | At least 3 points and 69 + 36N bytes for a surface, or at least 2 points and 104 + 36N bytes for a multiline |
+| Point definitions from 34, stride 22 | Tag 53 and distinct point handles |
+| Table at 34 + 22N | Count N followed by zero |
+| References from 46 + 22N, stride 14 | Tag 53, one reference per point handle and a 32-bit corner value at +10 of 0, 1 or 2 |
+
+A mismatch raises `ValueError`. Unknown values are refused even with explicit
+replacement modes. The remaining style bytes come from the matching template.
+
+### Archive and layout checks
+
+Sample along cumulative length so paint follows bends. For example,
 use 1.45 inch dashes spaced 2.204 inches start to start. Split paint at intersections.
 Clip bridge sides independently to the fascia and verify rail heights before placing piers.
 

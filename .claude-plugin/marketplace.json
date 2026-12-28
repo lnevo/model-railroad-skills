@@ -25,7 +25,7 @@
     {
       "name": "anyrail-editor",
       "source": "./plugins/anyrail-editor",
-      "description": "Inspect AnyRail layers, rename a layer in a new copy and replay reference track edits."
+      "description": "Inspect and rename AnyRail layers, save and apply visibility presets, edit scenery corners and replay reference track edits."
     }
   ]
 }
