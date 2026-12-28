@@ -4,7 +4,7 @@ import datetime
 import math
 from xml.sax.saxutils import escape
 
-from . import capacity, direction, fold, labels, mileposts, stations, tags
+from . import capacity, direction, fold, label_check, labels, mileposts, stations, tags
 from .core import SchematicError, dedupe, dx_tracks, helix_order, legs, other_end, shown_name  # noqa: F401
 from .layout import paths
 
@@ -156,9 +156,45 @@ def _draw_milepost(svg, label, x, y, xy, text, size):
     label(xy[0], xy[1], text, size, anchor=xy[2])
 
 
-# The baseline of a helix tag over or under its coil, from the track. The coil with its line reaches 9.8 units from the
-# track; the tag stands just beyond it, close enough to clear the coil of a track on the next row (28 units off) too.
-COIL_TAG = {"above": -10.9, "below": 17.9}
+# A helix tag over or under its coil, with the words HELIX TO X between the tag and the coil or under the tag: the baselines
+# of the tag and of the words, from the track. The coil with its line reaches 9.8 units from the track.
+COIL_TAG = {"above": (-21, -13), "below": (20, 28)}
+COIL_MID = 14               # the coil's middle, from the track's end
+TAG_PX, WORDS_PX = 10, 6.5
+TAG_ROOM = 8                # how much further out a station bar or the band's title stands where a stacked tag needs it
+
+
+def helix_words(d):
+    return "HELIX TO " + d.get("to", "").upper()
+
+
+def tag_room(band, title, opts, X, bars, turned):
+    """(top, bottom, title): the room, in drawing units, that tags over or under their coils (`helix_tag_side`) take
+    beyond the outermost rows, each 0 where nothing is in their way: `top` and `bottom` push out the station bars on
+    those sides of the band as laid out (before a turn), `title` the first row from the band's title."""
+    if opts.get("helix_style") != "coil":
+        return 0, 0, 0
+    x, rows = band["x"], band["R"]["srow"].values()
+    push = {"above": 0, "below": 0}
+    title_room, left = 0, X(min(x.values()))
+    title_end = left + labels.text_width((title or "").upper(), 12, "bold", 1.5)
+    for n, d in band["nodes"].items():
+        side = d.get(tags.SIDE)
+        if side not in COIL_TAG:
+            continue
+        laid = side if not turned else {"above": "below", "below": "above"}[side]
+        if band["R"]["nrow"][n] != (min(rows) if laid == "above" else max(rows)):
+            continue
+        mid = X(x[n]) + COIL_MID * (1 if d["ins"] else -1)
+        tag = labels.text_width(d[tags.TAG], TAG_PX, "bold", 0.0) / 2 + 2
+        half = max(tag, labels.text_width(helix_words(d), WORDS_PX, "normal", 0.0) / 2 + 2)
+        if any(s == {"above": "top", "below": "bottom"}[laid] and a < mid + half and b > mid - half for _, s, a, b, _ in bars):
+            push[laid] = TAG_ROOM
+        if side == "above" and title:
+            at = mid if not turned else left + X(max(x.values())) - mid
+            if at - tag < title_end and at + tag > left:
+                title_room = TAG_ROOM
+    return push["above"], push["below"], title_room
 
 
 def draw_band(band, title, opts, top, left):
@@ -184,6 +220,8 @@ def draw_band(band, title, opts, top, left):
     if turned:       # the turn brings the bars below the tracks to the top, where the title is: keep room on that side too
         n_top = max(n_top, 1 + max((b[4] for b in bars if b[1] == "bottom"), default=-1))
     shift = 42 + (n_top - 1) * lane_h if n_top else 0       # room above the first track for the bars on top
+    push_top, push_bottom, title_room = tag_room(band, title, opts, X, bars, turned)
+    shift += max(push_top, push_bottom if turned else 0) if n_top else title_room
 
     def Y(r):
         return top + 30 + lead + shift + (r - y0) * rowh
@@ -315,15 +353,14 @@ def draw_band(band, title, opts, top, left):
                     svg.append(f'<ellipse cx="{xe + (7 + 7 * k) * dirx:.1f}" cy="{ye:.1f}" rx="6" ry="9" stroke-width="1.6"/>')
                 P.box((min(xe + dirx, xe + 27 * dirx), ye - 10, max(xe + dirx, xe + 27 * dirx), ye + 10))
                 side = d.get(tags.SIDE, "beside")
-                words = 34                      # where the words start: right after the coil, or after a tag beside it
                 if side == "beside":
                     label(xe + 34 * dirx, ye + 3.5, tag, 10, anchor="start" if dirx == 1 else "end", weight="bold")
                     words = max(50, 37 + labels.text_width(tag, 10, "bold", 0.0)) if d.get(tags.TAG) else 50
-                else:                           # over or under the coil's middle, as the reader sees it on a turned band too;
-                    dy = COIL_TAG[side]         # `label` turns the baseline of a 10 unit text to 7 - dy
-                    label(xe + 14 * dirx, ye + (7 - dy if turned else dy), tag, 10, weight="bold")
-                label(xe + words * dirx, ye + 3, "HELIX TO " + d.get("to", "").upper(), 6.5,
-                      anchor="start" if dirx == 1 else "end")
+                    label(xe + words * dirx, ye + 3, helix_words(d), 6.5, anchor="start" if dirx == 1 else "end")
+                else:       # tag and words stacked on the coil's middle, over or under it as the reader sees a turned band
+                    for s, px, wt, dy in zip((tag, helix_words(d)), (TAG_PX, WORDS_PX), ("bold", "normal"), COIL_TAG[side]):
+                        dy = 0.7 * px - dy if turned else dy            # what `label` makes dy again on a turned band
+                        label(xe + COIL_MID * dirx, ye + dy, s, px, weight=wt, extra=label_check.IN_FRAME)
             elif d.get("sub") == "helix" and style == "letters":    # a lettered connector, like the rise
                 svg.append(f'<circle cx="{xe + 9 * dirx:.1f}" cy="{ye:.1f}" r="8" stroke-width="1.4" fill="#fff"/>')
                 label(xe + 9 * dirx, ye + 3, tag, 8, weight="bold")
@@ -376,7 +413,7 @@ def draw_band(band, title, opts, top, left):
     bottom = Y(max(srow.values()))
     for name, side, a, b, lane in bars:
         sign = 1 if side == "bottom" else -1
-        yb = bottom + 34 + lane * lane_h if side == "bottom" else Y(y0) - 34 - lane * lane_h
+        yb = bottom + 34 + push_bottom + lane * lane_h if side == "bottom" else Y(y0) - 34 - push_top - lane * lane_h
         bracket(svg, P, f"M{a:.1f},{yb - 6 * sign} L{a:.1f},{yb} L{b:.1f},{yb} L{b:.1f},{yb - 6 * sign}",
                 [(a, yb - 6 * sign), (a, yb), (b, yb), (b, yb - 6 * sign)])
         if side == "bottom":
@@ -388,7 +425,7 @@ def draw_band(band, title, opts, top, left):
             if totals.get(name):
                 label((a + b) / 2, yb - 21, f"{totals[name]} CARS", 8, extra='letter-spacing="0.5"')
     lows = [b[4] for b in bars if b[1] == "bottom"]
-    bottom += 34 + (1 + max(lows)) * lane_h if lows else 0
+    bottom += 34 + push_bottom + (1 + max(lows)) * lane_h if lows else 0
     if opts.get("signals"):
         draw_signals(band, drawn, opts, X, Y, svg, label, P)
     for num, spots in switch_numbers.items():      # a crossover's two halves share one number, printed once

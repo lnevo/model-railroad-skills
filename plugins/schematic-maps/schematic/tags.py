@@ -56,24 +56,42 @@ def check_shape(key, value, name):
         raise SchematicError(f"{name}: helix_tag_side must be {words}, or an object by band or tag, not {value!r}")
 
 
+def without_notes(sides):
+    """A `helix_tag_side` value without its notes (keys starting with _), at the top and on a band, and without a band
+    that is left with nothing."""
+    if not isinstance(sides, dict):
+        return sides
+    out = {k: without_notes(v) for k, v in sides.items() if not k.startswith("_")}
+    return {k: v for k, v in out.items() if v != {}}
+
+
 def merged(key, optlist, names):
-    """The sheet's value of preference `key`, every input's put together and given to every input; None when none has it."""
+    """The sheet's value of preference `key`, every input's put together and given to every input; None when none has it.
+    A band's {tag: side} objects are put together too, so two inputs may each name a tag of one band."""
     whole, where = None, None
     for o, name in zip(optlist, names):
         got = o.get(key)
+        if key == SIDE_KEY and isinstance(got, dict):
+            got = o[key] = without_notes(got)
         if got is None or got == {} or got == []:
             continue
-        if key == SIDE_KEY and isinstance(got, dict):
-            got = {k: v for k, v in got.items() if not k.startswith("_")}       # notes
         check_shape(key, got, name)
         if whole is None:
             whole, where = got, name
             continue
         if isinstance(whole, dict) and isinstance(got, dict):
-            for k in got:
-                if whole.get(k, got[k]) != got[k]:
-                    raise SchematicError(f"{key} gives {k} {whole[k]!r} in {where} and {got[k]!r} in {name}")
-            whole, where = dict(whole, **got), f"{where} or {name}"
+            whole = dict(whole)
+            for k, new in got.items():
+                old = whole.get(k, new)
+                if isinstance(old, dict) and isinstance(new, dict):
+                    for tag in new:
+                        if old.get(tag, new[tag]) != new[tag]:
+                            raise SchematicError(f"{key} gives {tag} on {k} {old[tag]!r} in {where} and {new[tag]!r} in {name}")
+                    new = dict(old, **new)
+                elif old != new:
+                    raise SchematicError(f"{key} gives {k} {old!r} in {where} and {new!r} in {name}")
+                whole[k] = new
+            where = f"{where} or {name}"
         elif whole != got:
             raise SchematicError(f"{key} is {whole!r} in {where} and {got!r} in {name}; one sheet has one")
     if whole:

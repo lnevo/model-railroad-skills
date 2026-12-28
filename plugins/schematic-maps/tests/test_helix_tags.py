@@ -65,7 +65,9 @@ def spots(svg):
 
 
 def faults(svg):
-    return [f for f in label_check.check(svg)[0] if re.fullmatch(r"H\d+", f[1]) or re.fullmatch(r"H\d+", f[2])]
+    """The label faults of the tags and of the words HELIX TO X."""
+    own = re.compile(r"H\d+|HELIX TO .*")
+    return [f for f in label_check.check(svg)[0] if own.fullmatch(f[1]) or own.fullmatch(f[2])]
 
 
 class Tags(unittest.TestCase):
@@ -109,7 +111,8 @@ class Tags(unittest.TestCase):
         self.assertIn("H1 HELIX TO", built(helix_tags=["Summit"], helix_style="arrow").svg())
 
     def test_a_long_tag_pushes_the_words_on(self):
-        self.assertEqual(faults(built(helix_tags={"Summit": "H100"}).svg()), [])
+        got = faults(built(two=False, helix_tags={"Summit": "H100"}).svg())
+        self.assertEqual([f for f in got if f[0] == "label"], [])        # the example's long words run off the page
 
     def test_what_cannot_be_had_stops(self):
         for given, msg in (
@@ -140,6 +143,28 @@ class Tags(unittest.TestCase):
         with self.assertRaisesRegex(SchematicError, "helix_tag_side is 'above' in one and 'below' in two"):
             tags.merged("helix_tag_side", [{"helix_tag_side": "above"}, {"helix_tag_side": "below"}], ["one", "two"])
 
+    def test_inputs_may_each_name_a_tag_of_one_band(self):
+        key = "helix_tag_side"
+        a, b = {key: {"Upper": {"H1": "above"}}}, {key: {"Upper": {"H2": "below", "H1": "above"}, "H1": "below"}}
+        want = {"Upper": {"H1": "above", "H2": "below"}, "H1": "below"}
+        self.assertEqual(tags.merged(key, [a, b], ["one", "two"]), want)
+        self.assertEqual((a, b), ({key: want}, {key: want}))
+        for other, msg in (({"H1": "below"}, "helix_tag_side gives H1 on Upper 'above' in one and 'below' in two"),
+                           ("below", "helix_tag_side gives Upper {'H1': 'above'} in one and 'below' in two")):
+            with self.assertRaisesRegex(SchematicError, msg):
+                tags.merged(key, [{key: {"Upper": {"H1": "above"}}}, {key: {"Upper": other}}], ["one", "two"])
+
+    def test_notes_in_helix_tag_side(self):
+        base = built().svg()
+        for side in ({"_why": "x"}, {"Upper": {"_why": "x"}}):
+            self.assertEqual(built(helix_tag_side=side).svg(), base, side)
+        got = shown(built(helix_tag_side={"_why": "x", "Upper": {"_why": ["y"], "H1": "above"}}))
+        self.assertEqual({k for k, v in got.items() if v[1] == "above"}, {("Upper", "Annex")})
+
+    def test_the_side_alone_numbers_a_track_by_its_plan_name(self):
+        s = built({"helix": {"1": "Track Summit", "22": "Track Summit"}, "main_route": []}, helix_tag_side="beside")
+        self.assertEqual({v[0] for (b, t), v in shown(s).items()}, {"H1", "H2"})
+
     def test_the_sheets_own_file_and_underscore_names(self):
         self.assertEqual({v[0] for k, v in shown(built(sheet_prefs={"helix_tags": ["Summit"]})).items() if k[1] == "Summit"}, {"H1"})
         self.assertEqual(layers.merge({"helix_tags": {}}, {"helix_tags": {"_X": "H1"}}), {"helix_tags": {"_X": "H1"}})
@@ -161,25 +186,74 @@ class Side(unittest.TestCase):
         self.assertEqual(self.sides({"N": "above"}, helix_tags={"Summit": "N"}),       # the tags as helix_tags gives them
                          {US: "above", UA: "beside", LS: "above", LA: "beside"})
 
-    def test_the_tag_stands_where_asked_also_on_a_turned_band(self):
+    def test_tag_and_words_are_stacked_on_the_coil_also_on_a_turned_band(self):
+        """The baselines: below, the tag 20 and the words 28 from the track; above, 21 and 13."""
         for turned in ([], ["Lower"], ["Lower", "Upper"]):
-            for side, sign in (("above", -1), ("below", 1)):
-                svg = built(helix_tag_side=side, rotate_bands=turned).svg()
-                got = spots(svg)
-                self.assertEqual(len(got), 4)
-                for _, dx, dy in got:
-                    self.assertAlmostEqual(dy, sign * 14.2, delta=0.7)
-                    self.assertLess(abs(dx), 7.2)                       # over the coil (three rings, 7 units apart)
-                self.assertEqual(faults(svg), [], (turned, side))
+            for side, tag_y, words_y in (("above", -21, -13), ("below", 20, 28)):
+                svg = built(two=False, helix_tag_side=side, rotate_bands=turned).svg()
+                coils = re.findall(r'<ellipse cx="([-\d.]+)" cy="([-\d.]+)"', svg)[1::3]     # each coil's middle ring
+                self.assertEqual(len(coils), 2)
+                turns = [tuple(map(float, m)) for m in re.findall(r"rotate\(180 ([-\d.]+) ([-\d.]+)\)", svg)]
+                at = [(float(x), float(y)) for x, y in coils]
+                at += [(2 * cx - x, 2 * cy - y) for cx, cy in turns for x, y in at]             # where a turned one ends up
+                for text, dy in (("H1", tag_y), ("HELIX TO THE OTHER LEVEL", words_y)):
+                    got = re.findall(r'<text x="([-\d.]+)" y="([-\d.]+)"[^>]*text-anchor="middle"[^>]*>' + text + "<", svg)
+                    self.assertEqual(len(got), 2)
+                    for x, y in got:
+                        self.assertTrue(any(abs(float(x) - cx) < 0.2 and abs(float(y) - cy - dy) < 0.2 for cx, cy in at),
+                                        (turned, side, text, x, y, at))
+                # the upper level has a siding on the row below its helix track: that side is a true fault
+                self.assertEqual(len(faults(svg)), side == ("above" if "Upper" in turned else "below"), (turned, side))
 
     def test_marks_around_a_moved_tag_keep_clear(self):
         """Station bars on both sides, mileposts, legends, a small band gap: the tag is on nothing."""
         for side in ("above", "below"):
             for st in ("top", "bottom"):
-                svg = built(helix_tag_side=side, mileposts={"step": 0.02}, band_gap=8, band_legend={"Upper": "normal"},
+                svg = built(two=False, helix_tag_side={"Upper": "above", "Lower": side}, mileposts={"step": 0.02}, band_gap=8, band_legend={"Upper": "normal"},
                             stations={"Yard": ["11", "12", "13"], "Junction": ["21", "22"], "Throat": ["1"]},
                             station_side={k: st for k in ("Yard", "Junction", "Throat")}).svg()
                 self.assertEqual(faults(svg), [], (side, st))
+
+    def test_a_station_bar_and_the_title_make_way(self):
+        """A bar that reaches over the coil stands 8 units further out, on its side only; the title gets 8 units too."""
+        def room(side, bars=(), row=0, turned=False, title="", west=True):
+            """One helix end at column 0 (or 40, not west) of a band with rows 0 to 2."""
+            band = dict(x={"h": 0 if west else 40, "s": 40 if west else 0}, R=dict(srow={"a": 0, "b": 1, "c": 2}, nrow={"h": row}),
+                        nodes={"h": dict(ins={} if west else {"E": "a"}, to="x", **{tags.TAG: "H1", tags.SIDE: side}),
+                               "s": dict(ins={})})
+            return draw.tag_room(band, title, {"helix_style": "coil"}, lambda c: 28 * c, bars, turned)
+        top, bottom = ("S", "top", -10, 300, 0), ("S", "bottom", -10, 300, 0)
+        self.assertEqual(room("above", [top, bottom]), (8, 0, 0))
+        self.assertEqual(room("below", [top, bottom], row=2), (0, 8, 0))
+        self.assertEqual(room("above", [top, bottom], row=2, turned=True), (0, 8, 0))      # as laid out, before the turn
+        self.assertEqual(room("above", [top, bottom], row=1), (0, 0, 0))                    # not on the outer row
+        self.assertEqual(room("above", [("S", "top", 200, 300, 0)]), (0, 0, 0))             # a bar elsewhere
+        self.assertEqual(room("beside", [top, bottom], title="Upper"), (0, 0, 0))
+        self.assertEqual(room("above", title="Upper"), (0, 0, 0))                           # the tag stands left of the title
+        self.assertEqual(room("above", title="Upper", west=False), (0, 0, 0))               # and here far right of it
+        self.assertEqual(room("above", title="Upper", west=False, row=2, turned=True), (0, 0, 0))
+        self.assertEqual(room("above", title="A very long title " * 8, west=False), (0, 0, 8))
+
+    def test_a_station_bar_over_the_coil_is_drawn_clear(self):
+        """The bar of a station that lists the helix track reaches its end, over the words."""
+        for st in ("top", "bottom"):
+            for side in ("above", "below"):
+                svg = built({"station_tracks": {"Throat": ["Summit"]}}, two=False, stations={"Throat": ["1"]},
+                            station_side={"Throat": st}, helix_tag_side={"Lower": side}).svg()
+                self.assertEqual(faults(svg), [], (st, side))
+
+    def test_words_on_a_track_or_the_page_frame_are_faults(self):
+        page = ('<svg xmlns="http://www.w3.org/2000/svg"><rect width="1056" height="816" fill="#fff"/>'
+                '<rect x="24" y="24" width="1008" height="768" fill="none" stroke-width="1.5"/>%s</svg>')
+        text = '<text x="%s" y="100" font-size="6.5" text-anchor="middle" %s>HELIX TO LOWER</text>'
+        kinds = lambda body: [f[0] for f in label_check.check(page % body)[0]]
+        self.assertEqual(kinds(text % (300, label_check.IN_FRAME)), [])
+        self.assertEqual(kinds(text % (40, label_check.IN_FRAME)), ["frame"])
+        self.assertEqual(kinds(text % (40, "")), [])                 # any other lettering is judged as before
+        self.assertEqual(kinds(text % (300, label_check.IN_FRAME) + '<path d="M280,110 L320,90" stroke-width="1"/>'), ["track"])
+        s = built(two=False, helix_tag_side="below")
+        self.assertEqual(s.svg().count(label_check.IN_FRAME), 4)
+        self.assertNotIn(label_check.IN_FRAME, built(two=False, helix_tag_side="beside").svg())
 
     def test_a_folded_page_shows_each_tag_once_where_asked(self):
         s = built(helix_tag_side="above")
@@ -211,10 +285,10 @@ class Side(unittest.TestCase):
         self.assertIn("Upper level: not drawn, no drawing found; helix tag H1 is not shown on it", s.log)
 
     def test_a_detail_sheet_shows_the_sheets_tag_and_side(self):
-        s = built(helix_tag_side={"Upper": "below"}, helix_tags=["Summit"], detail_sheets={"Top": ["22"], "Low": ["1"]})
+        s = built(helix_tag_side={"Upper": {"H1": "above", "H2": "below"}}, helix_tags=["Summit"], detail_sheets={"Top": ["22"], "Low": ["1"]})
         allo = [o for _, _, o in s.bands]
         got = {name: detail.sheet_svg(s.bands, members, name, detail.owners(allo))[0] for name, members in detail.selections(allo)}
-        self.assertEqual([t for t, _, dy in spots(got["Top"]) if dy > 13], ["H1", "H2"])
+        self.assertEqual([(t, dy > 0, abs(dy) > 13) for t, _, dy in spots(got["Top"])], [("H1", False, True), ("H2", True, True)])
         self.assertEqual([(t, abs(dy) < 1) for t, _, dy in spots(got["Low"])], [("H1", True)])
         self.assertEqual(faults(got["Top"]) + faults(got["Low"]), [])
 
