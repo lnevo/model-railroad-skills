@@ -100,11 +100,13 @@ def points_on_straight(nodes, srow, nrow, end):
     return b in srow and srow[b] == nrow.get(n)
 
 
-def place(nodes, strands, R, enclosed, opts, extra=(), relaxed=None, check=False):
+def place(nodes, strands, R, enclosed, opts, extra=(), relaxed=None, check=False, quick=False):
     """`relaxed`: None normally; a list when the first try did not settle, and then each diagonal's span is a least,
     not an exact count, and a turnback that is enclosed by the one it encloses is let go (each noted in the list).
     `check`: only test that the column rules can all hold (Unsettled when not) and return None, without spreading
-    the slack; the test is the same one a full placement makes first."""
+    the slack; the test is the same one a full placement makes first. `quick`: do not spread the slack either, but
+    return the least columns, each track that starts at an end drawn up to its switch: right, and fast, but not good
+    looking."""
     srow, nrow, diag = R["srow"], R["nrow"], R["diag"]
     ladder = set(rules.ladder_switches(nodes, opts, strands))
     cons, need, weight = [], {}, []
@@ -167,6 +169,11 @@ def place(nodes, strands, R, enclosed, opts, extra=(), relaxed=None, check=False
         raise Unsettled("columns: constraints do not settle")
     if check:
         return None
+    if quick:
+        for n in sorted(nodes, key=lambda n: (-x[n], n)):
+            if not back[n] and fwd[n]:
+                x[n] = min(x[v] - w for v, w in fwd[n])
+        return x, need
 
     def cost(xs):
         # spare length is shared in proportion to the real length of each track (squared stretch), and a
