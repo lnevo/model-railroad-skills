@@ -43,7 +43,7 @@ def build(groups):
     for j, off in enumerate([6804, 6835, 6866, 6897, 6955, 7042]):
         put(tail, off - 6742, n + j)
     return head + tail
-groups = [('Cement', []), ('Carbon', []), ('Chemical', []), ('Transload', [1]), ('Coke', [2])]
-for name, g in [('Threeway_Center.any', [('Industry', [1, 2])]), ('Threeway_Industries.any', [(f'Industry {i + 1} - {label}', items) for i, (label, items) in enumerate(groups)])]:
+groups = [[], [], [], [1], [2]]
+for name, g in [('Threeway_Center.any', [('Industry', [1, 2])]), ('Threeway_Industries.any', [(f'Industry {i + 1}', items) for i, items in enumerate(groups)])]:
     with open(name, 'xb') as f:
         f.write(build(g))
