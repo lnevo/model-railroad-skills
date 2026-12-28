@@ -78,9 +78,9 @@ Where nothing plain or flex joins beyond a leg (a buffer stop, a curve, another 
 `schematic anyplan PLAN.any` prints a report: how many track parts, ends and joins, how many connected pieces, the kinds of switch, ends and switches by height, switches that are not level, the steepest sloped pieces, and free ends that nearly meet another end (likely gaps in the plan).
 
 - A part is track when its library starts with a track system code that end points use; scenery and buildings are left out without a list of makers. Its type comes from its number of ends, as in the table above, and a turnout's hand, curved or straight, from the ends' positions and headings.
-- Ends join where they meet within 0.15 cm and 0.5 cm in height. More than two ends on one spot stops the report.
+- Ends join where they meet within 0.15 cm and 0.5 cm in height; two ends still free that face each other join up to 0.25 cm apart, as in AnyRail, and the report lists those joins. More than two ends on one spot stops the report.
 - `--parts parts.json` writes each part's name and end points (x, y, z in cm) in file order: the parts list `schematic plan --parts` matches against the export for switch numbers T<index> and heights.
-- `--cut Z --stubs lower.json upper.json` gives each level's plan graph its share of a run that climbs through height Z (a helix between levels), in proportion to the grade of the flex piece the cut falls in. Every side of every run through the cut must land in exactly one graph, or nothing is written.
+- `--cut Z --stubs lower.json upper.json` gives each level's plan graph its share of a run that climbs through height Z (a helix between levels), in proportion to the grade of the flex piece the cut falls in. A switch with several runs through the cut gets one track end per leg. AnyRail numbers the parts anew on every save, so make the parts list, the graphs and the stubs from one save. Every side of every run through the cut must land in exactly one graph, or nothing is written.
 
 Read the report against the plan before trusting the counts. The part names in the file are the libraries' names: tell pieces apart by the geometry, as for the export.
 

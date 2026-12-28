@@ -2,7 +2,7 @@
 import collections
 import heapq
 
-from .core import SchematicError
+from .core import SchematicError, switch_ref
 
 
 
@@ -43,7 +43,10 @@ def by_label(g, ref):
 
 
 def edge_at(g, n, port):
-    return next(e for e in g["edges"] if (e["u"], e["up"]) == (n, port) or (e["v"], e["vp"]) == (n, port))
+    e = next((e for e in g["edges"] if (e["u"], e["up"]) == (n, port) or (e["v"], e["vp"]) == (n, port)), None)
+    if e is None:
+        raise SchematicError(f"switch {switch_ref(g['nodes'][n], n)} has no track on leg {port}")
+    return e
 
 
 def far(e, n, port):

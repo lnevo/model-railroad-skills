@@ -25,6 +25,7 @@ size gives plan lengths. The fit stops the run when the two axes disagree by mor
 export is then not a uniform copy of the plan). Without parts the scale is PX_PER_CM, the size the exports read so
 far were made at; the notes say which scale was used.
 """
+import bisect
 import collections
 import math
 import xml.etree.ElementTree as ET
@@ -33,7 +34,12 @@ PX_PER_CM = 12 / 2.54     # the exports read so far: 12 px per inch of plan (wit
 NEAR_CM = 5.0           # two free track ends this close that face each other are one track the plan did not snap
 NEAR_ANGLE = 30         # degrees: each end's direction of travel must point at the other end within this
 SCALE_AXES_TOLERANCE = 0.03     # largest relative difference between the x and y scale fitted against the parts
-SCALE_SEARCH_LIMIT = 0.10       # an export whose spread is this far from PX_PER_CM is searched at its own scale
+SCALE_SEARCH_LIMIT = 0.10       # a scale guessed this close to PX_PER_CM is searched at PX_PER_CM itself
+MATCH_CM = 4.0          # a switch this close to a plan part, once the scale is fitted, lines up with it
+GOOD_MATCH = 0.8        # when this share of the switches lines up, no other scale is tried
+MIN_MATCHED = 0.5       # fewer than this share lining up is no match: stop
+PAIR_ANGLE = 1.5        # degrees: two switches on the export and two parts may be the same pair when they lie this alike
+PAIR_BIN = 0.02         # the scales such pairs give are counted in steps of this ratio
 
 
 class PlanError(ValueError):
@@ -77,6 +83,88 @@ def uniform_scale(matched):
         raise PlanError(f"the export is not a uniform copy of the plan: its x scale fits {sx:.4f} and its y scale "
                         f"{sy:.4f} times the parts, more than {SCALE_AXES_TOLERANCE:.0%} apart")
     return s
+
+
+def match_at(mine, plan, seed):
+    """Line up the export's switches `mine` [(node, x, y)] (px) with the plan's `plan` [(part, x, y, z)] (cm), looking
+    at `seed` times the usual export size: ((x scale, x offset), (y scale, y offset), switches that line up, each with
+    a part of its own), or None when too few do to fit a scale."""
+    pts = [(x / PX_PER_CM / seed, y / PX_PER_CM / seed) for _, x, y in mine]
+    best = (-1, 0.0, 0.0)
+    for x, y in pts[:6]:
+        for _, u, v, _ in plan:
+            ox, oy = x - u, y - v
+            hits = sum(min(math.hypot(a - ox - u2, b - oy - v2) for _, u2, v2, _ in plan) < MATCH_CM for a, b in pts)
+            if hits > best[0]:
+                best = (hits, ox, oy)
+    fx, fy = (1.0, best[1]), (1.0, best[2])
+
+    def pairs(tol):
+        out = []
+        for x, y in pts:
+            dist, i, u, v = min(((math.hypot(x - (fx[0] * u + fx[1]), y - (fy[0] * v + fy[1])), i, u, v)
+                                 for i, u, v, _ in plan), key=lambda t: t[0])
+            if dist < tol:
+                out.append((i, x, y, u, v))
+        return out
+
+    for tol in (MATCH_CM, 6, 6, MATCH_CM):      # the export is not exactly to the plan's scale: refit and rematch
+        got = pairs(tol)
+        if len(got) < 2 or len({g[3] for g in got}) < 2 or len({g[4] for g in got}) < 2:
+            return None
+        fx, fy = fit([g[3] for g in got], [g[1] for g in got]), fit([g[4] for g in got], [g[2] for g in got])
+    return fx, fy, len({g[0] for g in pairs(MATCH_CM)})
+
+
+def pair_scales(mine, plan):
+    """The likeliest scales (times the usual export size) of the export, from pairs of switches: a pair on the export
+    and a pair of parts that lie the same way may be the same two, and then their distances give the scale. The true
+    scale comes up once per pair, whatever loose parts the plan holds besides, so the commonest few are returned."""
+    def lie(a, b):
+        return math.degrees(math.atan2(b[1] - a[1], b[0] - a[0]))
+
+    def apart(points):
+        return [(math.dist(a, b), a, b) for i, a in enumerate(points) for b in points[i + 1:] if a != b]
+
+    parts = [(u, v) for _, u, v, _ in plan]
+    known = sorted((lie(*ab), d) for d, a, b in apart(parts) for ab in ((a, b), (b, a)))
+    angles = [a for a, _ in known]
+    votes = collections.Counter()
+    for d, a, b in sorted(apart([(x / PX_PER_CM, y / PX_PER_CM) for _, x, y in mine]), reverse=True)[:300]:
+        at = lie(a, b)
+        for turn in (-360, 0, 360):             # -180 and 180 degrees are one way to lie
+            lo = bisect.bisect_left(angles, at + turn - PAIR_ANGLE)
+            for _, e in known[lo:bisect.bisect_right(angles, at + turn + PAIR_ANGLE)]:
+                votes[round(math.log(d / e) / PAIR_BIN)] += 1
+    return [math.exp(k * PAIR_BIN) for k, _ in sorted(votes.items(), key=lambda kv: (-kv[1], kv[0]))[:5]]
+
+
+def best_match(mine, plan):
+    """The scale at which most of the export's switches line up with the parts: (seed, x fit, y fit, how many), see
+    match_at. The usual export size is tried first, then the size the spread of the two sets gives, then the sizes
+    pairs of switches give; loose parts the export does not show spoil the second, not the others."""
+    best, tried, most = None, set(), min(len(mine), len(plan))
+
+    def attempt(seed):
+        nonlocal best
+        seed = 1.0 if abs(seed - 1) < SCALE_SEARCH_LIMIT else seed
+        if seed in tried or (best and best[3] >= GOOD_MATCH * most):
+            return
+        tried.add(seed)
+        got = match_at(mine, plan, seed)
+        if got and (best is None or got[2] > best[3]):
+            best = (seed, *got)
+
+    attempt(1.0)
+    a, b = spread([(x, y) for _, x, y in mine]) if mine else 0, spread([(u, v) for _, u, v, _ in plan])
+    if a > 0 and b > 0:
+        attempt(a / b / PX_PER_CM)
+    if best is None or best[3] < GOOD_MATCH * most:
+        for seed in pair_scales(mine, plan):
+            attempt(seed)
+    if best is None:
+        raise PlanError("too few switches line up with parts.json to fit its scale; is it the same plan?")
+    return best
 
 
 def unit(dx, dy):
@@ -362,43 +450,36 @@ def read(path, skip=None, parts=None, z_range=None, main_section="Mainline"):
                 plan.append((i, sum(q["x"] for q in e) / len(e), sum(q["y"] for q in e) / len(e), max(q["z"] for q in e)))
         if not plan:
             raise PlanError("no switch parts in parts.json" + (f" within heights {z_range}" if z_range else ""))
-        seed = spread([nodes[n]["xy"] for n in order if "xover" not in nodes[n]]) / spread([(u, v) for _, u, v, _ in plan]) / PX_PER_CM
-        seed = 1.0 if abs(seed - 1) < SCALE_SEARCH_LIMIT else seed
-        mine = [(n, nodes[n]["xy"][0] / PX_PER_CM / seed, nodes[n]["xy"][1] / PX_PER_CM / seed)
-                for n in order if "xover" not in nodes[n]]      # a single crossover is two nodes but one part: not matched
-        best = (-1, 0, 0)
-        for _, x, y in mine[:6]:
-            for _, u, v, _ in plan:
-                ox, oy = x - u, y - v
-                hits = sum(min(math.hypot(a - ox - u2, b - oy - v2) for _, u2, v2, _ in plan) < 4 for _, a, b in mine)
-                if hits > best[0]:
-                    best = (hits, ox, oy)
-        hits, ox, oy = best
-        sx = sy = 1.0
-
-        def pairs(tol):
-            out = []
-            for n, x, y in mine:
-                i, dist, z, u, v = min(((i, math.hypot(x - (sx * u + ox), y - (sy * v + oy)), z, u, v)
-                                        for i, u, v, z in plan), key=lambda t: t[1])
-                if dist < tol:
-                    out.append((n, i, z, x, y, u, v))
-            return out
-
-        for tol in (4, 6, 6, 4):        # the export is not exactly to the plan's scale: refit and rematch
-            got = pairs(tol)
-            if len(got) < 2 or len({g[5] for g in got}) < 2 or len({g[6] for g in got}) < 2:
-                raise PlanError("too few switches line up with parts.json to fit its scale; is it the same plan?")
-            sx, ox = fit([g[5] for g in got], [g[3] for g in got])
-            sy, oy = fit([g[6] for g in got], [g[4] for g in got])
+        mine = [(n, *nodes[n]["xy"]) for n in order if "xover" not in nodes[n]]
+        # a single crossover is two nodes but one part: not matched
+        seed, (sx, ox), (sy, oy), count = best_match(mine, plan)
+        most = min(len(mine), len(plan))
+        if count < MIN_MATCHED * most:
+            raise PlanError(f"only {count} of the export's {len(mine)} switches line up with the {len(plan)} switches of "
+                            "the parts list, too few to trust its scale, numbers or heights. Check that the export and "
+                            "the parts come from the same save of the plan, and that the sections and heights kept "
+                            "cover the same track")
+        mine = [(n, x / PX_PER_CM / seed, y / PX_PER_CM / seed) for n, x, y in mine]
         mine_xy = {n: (x, y) for n, x, y in mine}
         plan_xy = {i: (u, v) for i, u, v, _ in plan}
-        cand = sorted((math.hypot(x - (sx * u + ox), y - (sy * v + oy)), n, i, z)
-                      for n, x, y in mine for i, u, v, z in plan)
+        near_parts = {n: sorted((math.hypot(x - (sx * u + ox), y - (sy * v + oy)), i, z) for i, u, v, z in plan)
+                      for n, x, y in mine}
+
+        def legs_off(n, i):
+            """How far, on average, the junction's leg ends on the export lie from the part's nearest end points."""
+            legs = "ABCD" if nodes[n]["kind"] == "dx" else "ABC"
+            at = [[c / PX_PER_CM / seed for c in pt(tos[n], leg)] for leg in legs]
+            ends = [(sx * q["x"] + ox, sy * q["y"] + oy) for q in parts[i]["eps"]]
+            return sum(min(math.dist(a, e) for e in ends) for a in at) / len(at)
+
+        cand = []
+        for n, near in near_parts.items():      # parts lying over each other: the one whose legs lie as the junction's
+            close = [c for c in near if c[0] <= 10]
+            if len(close) > 1:
+                close.sort(key=lambda c: legs_off(n, c[1]))
+            cand += [(rank, dist, n, i, z) for rank, (dist, i, z) in enumerate(close)]
         used_n, used_i, hits, matched = set(), set(), 0, []
-        for dist, n, i, z in cand:          # nearest first, one plan part per junction
-            if dist > 10:
-                break
+        for _, dist, n, i, z in sorted(cand):   # best fit first, then nearest; one plan part per junction
             if n in used_n or i in used_i:
                 continue
             used_n.add(n)

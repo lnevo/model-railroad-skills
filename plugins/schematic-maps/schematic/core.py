@@ -53,6 +53,32 @@ def node_ref(d):
     return "end"
 
 
+def check_legs(g):
+    """Stop unless every switch, double crossover and track end of graph `g` has one track on each of its legs (A
+    points, B straight, C diverging; A to D on a double crossover; E on a track end). The drawing needs them all; the
+    message names each one at fault and its leg."""
+    N, at = g["nodes"], defaultdict(list)
+    for e in g["edges"]:
+        for n, p in ((e["u"], e["up"]), (e["v"], e["vp"])):
+            at[n].append(p)
+    wrong = []
+    for n, d in N.items():
+        want = {"switch": "ABC", "dx": "ABCD", "end": "E"}.get(d["kind"])
+        if want is None:
+            continue
+        ref = switch_ref(d, n)
+        who = {"switch": "switch ", "dx": "double crossover ", "end": "track end "}[d["kind"]] + ref + \
+            (f" ({n})" if ref != n else "")
+        lost, odd = [p for p in want if p not in at[n]], sorted({str(p) for p in at[n] if p not in list(want)})
+        twice = [p for p in want if at[n].count(p) > 1]
+        wrong += [f"{who} has no track on leg{'s' * (len(lost) > 1)} {' and '.join(lost)}"] if lost else []
+        wrong += [f"{who} has track on {' and '.join(odd)}, a leg it does not have"] if odd else []
+        wrong += [f"{who} has more than one track on leg{'s' * (len(twice) > 1)} {' and '.join(twice)}"] if twice else []
+    if wrong:
+        raise SchematicError("; ".join(wrong) + ". Each leg needs one track, if only a short one to a track end: join or "
+                             "extend it in the plan (a section filter can also cut it off), or correct the graph")
+
+
 def legs(nodes, n):
     """(upper strand, lower strand) of the frog side of switch n, in screen terms."""
     d = nodes[n]

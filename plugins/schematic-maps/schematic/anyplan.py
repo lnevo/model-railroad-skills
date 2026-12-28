@@ -32,6 +32,7 @@ T number in a plan graph read with a parts list (`plan --parts`).
 """
 import bisect
 import collections
+import itertools
 import math
 import re
 import struct
@@ -41,7 +42,8 @@ from pathlib import Path
 from .pieces import bezier_geometry, wrap_deg
 from .plan_reader import PlanError
 
-JOIN_CM = 0.15          # two ends this close (in plan) are joined, as AnyRail snaps them
+SNAP_CM = 0.15          # two ends this close (in plan) are on one spot
+JOIN_CM = 0.25          # two ends facing each other this close are joined too: AnyRail joins ends 0.19 cm apart
 JOIN_DZ_CM = 0.5        # ... and this close in height
 NEAR_MISS_CM = 5.0      # a free end this close to another end is reported: it probably should join
 MAX_XY_CM = 5000.0      # a plan coordinate beyond this is not a coordinate
@@ -220,14 +222,20 @@ def classify(ends) -> dict:
     return dict(kind="crossing")
 
 
+def _facing(e, f):
+    """Do two ends point at each other, as joined ends do?"""
+    return abs(wrap_deg(math.degrees(e["a"] - f["a"]))) > 135
+
+
 def joins(parts):
-    """(links [(part, end, part, end)], free [(part, end)]). Ends join when they meet in plan and height."""
+    """(links [(part, end, part, end)], free [(part, end)]). Ends join when they meet in plan and height: on one spot
+    (SNAP_CM), or, for ends still free, facing each other within JOIN_CM, the closest first."""
     ends = [(p["index"], k, e) for p in parts for k, e in enumerate(p["ends"])]
     cell = lambda e: (math.floor(e["x"] / 1), math.floor(e["y"] / 1))          # noqa: E731
     grid = collections.defaultdict(list)
     for t in ends:
         grid[cell(t[2])].append(t)
-    links, degree = [], collections.Counter()
+    links, degree, wide = [], collections.Counter(), []
     for i, k, e in ends:
         cx, cy = cell(e)
         for gx in (cx - 1, cx, cx + 1):
@@ -235,13 +243,24 @@ def joins(parts):
                 for j, m, f in grid[(gx, gy)]:
                     if (j, m) <= (i, k):
                         continue
-                    if math.hypot(e["x"] - f["x"], e["y"] - f["y"]) < JOIN_CM and abs(e["z"] - f["z"]) < JOIN_DZ_CM:
+                    gap = math.hypot(e["x"] - f["x"], e["y"] - f["y"])
+                    if gap >= max(SNAP_CM, JOIN_CM) or abs(e["z"] - f["z"]) >= JOIN_DZ_CM:
+                        continue
+                    if gap >= SNAP_CM:
+                        if i != j and _facing(e, f):
+                            wide.append((gap, i, k, j, m))
+                    else:
                         links.append((i, k, j, m))
                         degree[(i, k)] += 1
                         degree[(j, m)] += 1
     crowded = [t for t, n in degree.items() if n > 1]
     if crowded:
         raise PlanError(f"more than two track ends meet at one spot: {crowded}")
+    for _, i, k, j, m in sorted(wide):
+        if not degree[(i, k)] and not degree[(j, m)]:
+            links.append((i, k, j, m))
+            degree[(i, k)] += 1
+            degree[(j, m)] += 1
     free = [(i, k) for i, k, _ in ends if not degree[(i, k)]]
     return links, free
 
@@ -296,8 +315,8 @@ def runs(parts, links):
 
 def level_cuts(parts, links, cut_z) -> list[dict]:
     """The switch-to-switch runs that climb through height `cut_z` (a helix between two levels), once each:
-    {low: (part, end), high: (part, end), low_cm, high_cm}, the run's length on each side of the cut, low the side
-    below it. A run crosses the cut inside one of its flex pieces; the share of that piece on each side is taken in
+    {low: (part, end), high: (part, end), low_cm, high_cm, low_ends, high_ends}, the run's length on each side of the
+    cut, low the side below it, and the end points of the switch on each side. A run crosses the cut inside one of its flex pieces; the share of that piece on each side is taken in
     proportion to its height, as a piece's grade is even along it."""
     nbr = {}
     for a, ka, b, kb in links:
@@ -322,7 +341,8 @@ def level_cuts(parts, links, cut_z) -> list[dict]:
         if crossings != 1 or at is None:
             raise PlanError(f"the run from part {p} to part {q} crosses {cut_z} cm {crossings} times inside its pieces; "
                             "it must climb through it once, inside one piece: choose another cut height")
-        out.append(dict(low=(p, k), high=(q, m), low_cm=at, high_cm=cm - at))
+        out.append(dict(low=(p, k), high=(q, m), low_cm=at, high_cm=cm - at,
+                        low_ends=parts[p]["ends"], high_ends=parts[q]["ends"]))
     return out
 
 
@@ -343,11 +363,25 @@ def check_graph(graph, name="the graph"):
             raise PlanError(f"{name}: edge {e.get('id')!r} joins a node the graph does not have")
 
 
+def _leg_of_end(node, ends, k):
+    """The leg (A, B or C) of a graph's switch that end `k` of its part is: the way of pairing the part's three ends
+    with the legs' directions that turns them least."""
+    ways = [node["dirs"][p] for p in "ABC"]
+
+    def turned(order):          # the switch's centre is midway between its points and its straight end
+        a, b = ends[order[0]], ends[order[1]]
+        cx, cy = (a["x"] + b["x"]) / 2, (a["y"] + b["y"]) / 2
+        return sum(abs(wrap_deg(math.degrees(math.atan2(ends[i]["y"] - cy, ends[i]["x"] - cx) - math.atan2(w[1], w[0]))))
+                   for i, w in zip(order, ways))
+    return "ABC"[min(itertools.permutations(range(3)), key=turned).index(k)]
+
+
 def add_cut_stubs(graph, cuts, cut_z):
     """Give each switch in a plugin graph (`schematic plan` output) whose run leaves its level through the cut the
     track up to the cut: a track end `CUT:T<n>` (marked `cut` with the height) at the end of a new edge as long as
-    the run's share on that side. The graph's switch is found by its T label; the run must be the one leg it lacks.
-    Returns the T labels given a stub."""
+    the run's share on that side. The graph's switch is found by its T label; the runs through the cut must be the legs
+    it lacks. A switch with several such runs gets an end for each, `CUT:T<n><leg>`, told apart by the way the part's
+    ends lie. Returns the T labels given a stub, once per run."""
     check_graph(graph)
     N, edges = graph["nodes"], graph["edges"]
     by_t = {d["label"]: n for n, d in N.items() if d["kind"] == "switch" and d.get("label", "").startswith("T")}
@@ -356,27 +390,43 @@ def add_cut_stubs(graph, cuts, cut_z):
         used[e["u"]].add(e["up"])
         used[e["v"]].add(e["vp"])
     done = []
+    runs_at = collections.Counter(c[side][0] for c in cuts for side in ("low", "high"))
+    lacks = {n: sorted({"A", "B", "C"} - used[n]) for n in by_t.values()}
     for c in cuts:
         for side, cm in (("low", c["low_cm"]), ("high", c["high_cm"])):
             t = f"T{c[side][0]}"
             n = by_t.get(t)
             if n is None:
                 continue
-            missing = sorted({"A", "B", "C"} - used[n])
-            if len(missing) != 1:
-                raise PlanError(f"{t} should lack one leg (its run through the {cut_z} cm cut) but lacks "
-                                f"{missing or 'none'}")
-            end, eid = f"CUT:{t}", f"e{len(edges)}"
+            ends, count = c.get(f"{side}_ends"), runs_at[c[side][0]]
+            top, z = max((e["z"] for e in ends), default=None) if ends else None, N[n].get("z")
+            if top is not None and z is not None and abs(top - z) > JOIN_DZ_CM:
+                raise PlanError(f"{t} is at {z} cm in the graph but part {c[side][0]} of this plan is at {top:.1f} cm: "
+                                "the graph's part numbers are not this file's (AnyRail numbers the parts anew on every "
+                                "save); write the parts list from this file and read the graph again with it")
+            if len(lacks[n]) != count:
+                raise PlanError(f"{t} should lack {count} leg{'s' * (count > 1)} (its run{'s' * (count > 1)} through the "
+                                f"{cut_z} cm cut) but lacks {lacks[n] or 'none'}")
+            leg = lacks[n][0]
+            if count > 1:
+                if not ends or len(ends) != 3 or not all(N[n].get("dirs", {}).get(p) for p in "ABC"):
+                    raise PlanError(f"{t} has {count} runs through the {cut_z} cm cut, and without the directions of its "
+                                    "three legs they cannot be told apart")
+                leg = _leg_of_end(N[n], ends, c[side][1])
+                if leg not in lacks[n] or leg in used[n]:
+                    raise PlanError(f"{t}: its run through the {cut_z} cm cut leaves by leg {leg}, but the graph has other "
+                                    "track there: the switch does not lie as in this plan")
+            end, eid = f"CUT:{t}{leg if count > 1 else ''}", f"e{len(edges)}"
             if end in N or any(e["id"] == eid for e in edges):
                 raise PlanError(f"{t} already has a cut stub, or the graph's edge ids are not e0 to e{len(edges) - 1}")
-            way = N[n].get("dirs", {}).get(missing[0])                  # set the end a little way out along that leg
+            way = N[n].get("dirs", {}).get(leg)                  # set the end a little way out along that leg
             if not way:
-                raise PlanError(f"{t} has no direction for its leg {missing[0]}, so its cut stub has nowhere to go")
+                raise PlanError(f"{t} has no direction for its leg {leg}, so its cut stub has nowhere to go")
             xy = [round(N[n]["xy"][i] + STUB_PX * way[i], 2) for i in (0, 1)]
             N[end] = dict(kind="end", label="", xy=xy, district=N[n].get("district", ""), cut=cut_z)
-            edges.append(dict(u=n, up=missing[0], v=end, vp="E", names=[], cm=round(cm, 1), link=False, main=False,
+            edges.append(dict(u=n, up=leg, v=end, vp="E", names=[], cm=round(cm, 1), link=False, main=False,
                               district=N[n].get("district", ""), hidden=False, id=eid))
-            used[n].add(missing[0])
+            used[n].add(leg)
             done.append(t)
     return done
 
@@ -408,6 +458,9 @@ def report(parts) -> list[str]:
                                 if p["kind"] not in ("track", "end"))
     guessed = sum(1 for p in parts if len(p["ends"]) == 2 and not p["curve"])
     lines.append(f"two-ended parts measured from their ends (no curve in the file): {guessed}")
+    wide = [(i, j, round(gap, 2)) for i, k, j, m in links
+            if (gap := math.hypot(*(parts[i]["ends"][k][c] - parts[j]["ends"][m][c] for c in "xy"))) >= SNAP_CM]
+    lines.append(f"joined though {SNAP_CM} to {JOIN_CM} cm apart (part, part, cm): {wide or 'none'}")
     lines.append("switches: " + ", ".join(f"{k[0]}{' ' + k[1] if k[1] else ''}{' curved' if k[2] else ''} x{n}"
                                           for k, n in sorted(kinds.items(), key=str)))
     z = collections.Counter(round(e["z"], 2) for p in parts for e in p["ends"])
@@ -430,8 +483,7 @@ def report(parts) -> list[str]:
                 if q["index"] == i or pair in seen:
                     continue
                 dist = math.hypot(e["x"] - f["x"], e["y"] - f["y"])
-                facing = abs(wrap_deg(math.degrees(e["a"] - f["a"]))) > 135
-                if dist < NEAR_MISS_CM and facing and abs(e["z"] - f["z"]) < JOIN_DZ_CM:
+                if dist < NEAR_MISS_CM and _facing(e, f) and abs(e["z"] - f["z"]) < JOIN_DZ_CM:
                     seen.add(pair)
                     near.append((i, q["index"], round(dist, 2), round(f["z"] - e["z"], 2)))
     lines.append(f"free ends within {NEAR_MISS_CM} cm of another end facing them at the same height: {near or 'none'}")
