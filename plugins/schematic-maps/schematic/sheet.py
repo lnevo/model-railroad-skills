@@ -120,6 +120,7 @@ def build_input(graph, name, opts, tracks, log, milepost=None, prepared=None):
     sides.check_labels(g["nodes"], opts, name)          # `switch_side`, likewise
     mirror.check_labels(g["nodes"], opts, name)         # `mirror`
     along.check_labels(g["nodes"], opts, name)          # and `column_offset`
+    columns.mark_relabelled(g["nodes"], opts)
     columns.check_shorten(opts, name)                   # `shorten`: its shape; check_run_hints says what it reaches
     rail = {}
     if opts.get("main_route") and (opts.get("facing_letters") or opts.get("direction_arrows")):
@@ -192,7 +193,7 @@ def without_switches(opts, labels, log):
     if "control_points" in opts:
         opts["control_points"] = cps
     for kind in ("min_cells", "shorten"):
-        if kind in opts:
+        if opts.get(kind):
             opts[kind] = [h for h in opts[kind] if not ({str(h[0]), str(h[1])} & labels)]
     return opts
 

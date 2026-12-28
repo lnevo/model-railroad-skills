@@ -90,6 +90,21 @@ class Short(unittest.TestCase):
         between = {"shorten": [["1", "2"]]}
         self.assertEqual(length(solve(lead(), **between), "T1"), length(solve(lead()), "T1"))
 
+    def test_the_drawn_number_counts_on_every_band_of_the_input(self):
+        g = made_up("1A-e0 300,1B-2A 600,1C-e1 900,2B-e2 900,2C-e3 300,3A-e4 300,3B-e5 900,3C-e6 900")     # two pieces
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "fx.plan_overrides.json").write_text(json.dumps(
+                {"edits": [{"op": "relabel", "map": {"3": "7", "1": "3"}}]}))
+            legs = {}
+            for hints in ([], [["3", "bumper", {"leg": "C"}]]):
+                (Path(d) / "fx.preferences.json").write_text(json.dumps({"shorten": hints}))
+                s = sheet.build([(copy.deepcopy(g), "fx")], d)
+                self.assertEqual(len(s.bands), 2)
+                legs[bool(hints)] = {(n, leg): b["x"][k["dst"][0]] - b["x"][k["src"][0]] for _, b, _ in s.bands
+                                     for k in b["strands"].values() for n, leg in (k["src"], k["dst"])}
+        self.assertLess(legs[True]["1", "C"], legs[False]["1", "C"])        # drawn as 3
+        self.assertEqual(legs[True]["3", "C"], legs[False]["3", "C"])       # the plan's 3, drawn as 7
+
 
 class WithSiblings(unittest.TestCase):
     def test_the_lead_stays_short_when_its_switch_slides_away_from_the_bumper(self):
@@ -163,18 +178,77 @@ class OnASheet(unittest.TestCase):
                 ([["1", "bumper"]], r"switch 1 has no track that ends at a bumper \(Summit ends at a helix\)"),
                 ([["4", "bumper"]], r"switch 4 has no track that ends at a bumper \(Rise ends at a connector\)"),
                 ([["99", "bumper"]], "no switch 99 is drawn on this input"),
-                ([["13", "bumper"]], r"reaches 2 tracks \(Y-3, Y-4\); list the ones"),
+                ([["13", "bumper"]], r"reaches 2 tracks \(leg B: Y-3, \d+ cm; leg C: Y-4, \d+ cm\); list the ones"),
                 ([["11", "bumper", "Y-2"]], r"lists Y-2, which it does not reach \(only a track from switch 11 to a bumper\)")):
             with self.assertRaisesRegex(SchematicError, says):
                 self.sheet(hints)
 
     def test_a_wrong_shape_stops_before_the_layout(self):
         for bad in ({"11": "bumper"}, "11", [["11"]], [["11", None]], [["11", True]], ["11"], [["bumper", "bumper"]],
-                    [["", "bumper"]]):
+                    [["", "bumper"]], [[{"leg": "B"}, "bumper"]], [["1", "2", {"leg": "B"}]], [["1", "bumper", {"leg": "E"}]],
+                    [["1", "bumper", {"leg": ["B"]}]], [["1", "bumper", {}]], [["1", "bumper", {"leg": "B"}, {"leg": "C"}]]):
             with self.assertRaisesRegex(SchematicError, "fx: shorten"):
                 columns.check_shorten({"shorten": bad}, "fx")
         columns.check_shorten({"shorten": [["1", 2, "S-1"]]}, "fx")
         columns.check_shorten({}, "fx")
+
+    def test_empty_values_and_number_names_draw_as_before(self):
+        want = built(lead(), {}).svg()
+        for empty in (None, {}, []):
+            self.assertEqual(built(lead(), {"shorten": empty}).svg(), want)
+            built(lead(), {"shorten": empty, "mirror": {"1": "B"}, "column_offset": {"2": 1}}).svg()
+        g = lead()
+        next(e for e in g["edges"] if e["names"] == ["T1"])["names"] = ["7.5"]
+        out = built(g, {"shorten": [[1, "bumper", 7.5]]}).bands[0][1]
+        self.assertEqual(*length(out, "7.5"))
+
+
+class Picked(unittest.TestCase):
+    """Which track a hint means: by leg, and by the number drawn before the plan's own."""
+    def unnamed(self, hints, **more):
+        return built(made_up(LEAD), dict(more, shorten=hints))
+
+    def by_leg(self, sheet_, n):
+        band = sheet_.bands[0][1]
+        return {leg: band["x"][s["dst"][0]] - band["x"][s["src"][0]] for s in band["strands"].values()
+                for at, leg in (s["src"], s["dst"]) if at == n}
+
+    def test_a_leg_picks_one_of_two_unnamed_tracks(self):
+        base, b, c = (self.by_leg(self.unnamed(h), "2") for h in ([], [["2", "bumper", {"leg": "B"}]],
+                                                                  [["2", "bumper", {"leg": "C"}]]))
+        self.assertLess((c["C"], b["B"]), (base["C"], base["B"]))
+        self.assertEqual(c["B"], base["B"])
+        self.assertEqual(b["C"], base["C"])
+
+    def test_the_messages_list_the_legs(self):
+        for hint, says in ((["2", "bumper"], r"reaches 2 tracks \(leg B: unnamed, 300 cm; leg C: unnamed, 900 cm\); .*pick one"),
+                           (["2", "bumper", {"leg": "A"}], r"switch 2 has no track to a bumper on leg A \(its tracks to a "
+                                                           r"bumper: leg B: unnamed, 300 cm; leg C: unnamed, 900 cm\)"),
+                           (["2", "bumper", {"leg": "B"}, "T3"], "lists T3, which it does not reach")):
+            with self.assertRaisesRegex(SchematicError, says):
+                self.unnamed([hint])
+
+    def test_a_leg_and_a_name_must_both_fit(self):
+        out = built(lead(), {"shorten": [["2", "bumper", {"leg": "C"}, "T3"]]}).bands[0][1]
+        self.assertEqual(*length(out, "T3"))
+        with self.assertRaisesRegex(SchematicError, "lists T2, which it does not reach"):
+            built(lead(), {"shorten": [["2", "bumper", {"leg": "C"}, "T2"]]})
+
+    def renumbered(self, hint, numbers):
+        g = made_up("1A-e0 300,1B-2A 600,1C-e1 900,2B-3A 300,2C-e2 900,3B-4A 300,3C-4B 300,4C-e5 300")
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "fx.plan_overrides.json").write_text(json.dumps({"edits": [{"op": "relabel", "map": numbers}]}))
+            (Path(d) / "fx.preferences.json").write_text(json.dumps({"shorten": [hint] if hint else []}))
+            return sheet.build([(g, "fx")], d)
+
+    def test_a_number_means_the_switch_drawn_with_it_not_the_one_the_plan_gave_it(self):
+        numbers = {"1": "9", "2": "8", "3": "2"}
+        with self.assertRaisesRegex(SchematicError, "switch 2 has no track that ends at a bumper"):
+            self.renumbered(["2", "bumper"], numbers)               # drawn as 2: the plan's 3, between switches only
+        base = self.by_leg(self.renumbered(None, numbers), "2")
+        for ref, node, by in (("8", "2", base), ("1", "1", None)):     # 1 is no drawn number: the plan's, now 9
+            legs = self.by_leg(self.renumbered([ref, "bumper", {"leg": "C"}], numbers), node)
+            self.assertLess(legs["C"], (by or self.by_leg(self.renumbered(None, numbers), node))["C"])
 
 
 class Trailing(unittest.TestCase):
