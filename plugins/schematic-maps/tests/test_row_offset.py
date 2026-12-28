@@ -265,13 +265,28 @@ class DrawnAsWithoutIt(unittest.TestCase):
         out = solve(made_up(spec), row_offset={"3": 1})
         self.assertEqual(len(layout.check(out)), 1)   # under the settled rules alone, four faults
 
+    def test_two_tracks_that_did_not_move_are_not_put_on_each_other(self):
+        """From the settled rules and from none alike, a track or turnback off the part is put on another one there."""
+        for spec, wanted, part in (
+                ("1A-2A 50,1C-3A 300,2B-4A 50,2C-4B 30,1B-e0 300,3B-e1 100,3C-e2 200,4C-e3 30", {"3": 2}, {"3", "e1", "e2"}),
+                ("1A-2B 300,1B-3A 50,3C-4A 30,2C-5C 30,1C-e0 200,2A-e1 200,3B-e2 30,4B-e3 50,4C-e4 30,5A-e5 300,5B-e6 200",
+                 {"4": 1}, {"4", "e3", "e4"})):
+            with self.subTest(spec=spec):
+                self.assertEqual(layout.check(solve(made_up(spec))), [])
+                out = solve(made_up(spec), row_offset=wanted)
+                self.assertEqual(layout.faults_outside(out, part), set())
+                self.assertTrue(layout.check(out))      # the moved part's own faults stay, and are reported
+
     def test_a_part_that_goes_past_the_declared_west_end_is_warned_of(self):
-        g = made_up("1B-3C 50,1A-2A 200,1C-2B 400,3B-e0 30,2C-e1 300,3A-e2 200")
+        g = made_up("1A-2C 50,1C-3B 200,3C-4C 30,1B-e0 400,2A-e1 400,2B-e2 300,3A-e3 300,4A-e4 50,4B-e5 400")
         g["edges"][3]["names"] = ["West"]
         opts = dict(sheet.DEFAULTS, left_end="West")
         plain, moved = [], []
-        layout.layout(g, opts, plain)
-        layout.layout(g, dict(opts, row_offset={"1": 1}), moved)
+        before = where(layout.layout(g, opts, plain))
+        after = where(layout.layout(g, dict(opts, row_offset={"4": 1}), moved))
+        ends = [e for e in before if e.startswith("e")]
+        self.assertEqual(min(ends, key=lambda e: before[e][0]), "e0")       # the declared end is the leftmost
+        self.assertTrue(any(after[e][0] < after["e0"][0] for e in ("e4", "e5")), after)     # until switch 4's part moves
         self.assertEqual([w for w in plain if "row_offset" in w], [])
         self.assertEqual(len([w for w in moved if "row_offset: the moved part goes past an end" in w]), 1, moved)
 
@@ -297,7 +312,8 @@ class AcrossPieces(unittest.TestCase):
         real_apply, real_place = offsets.apply, layout.place
 
         def marked(R, nodes, strands, wanted):
-            return dict(real_apply(R, nodes, strands, wanted), moved=True) if wanted else R
+            rows, moved = real_apply(R, nodes, strands, wanted)
+            return dict(rows, moved=True), moved
 
         def place(nodes, strands, R, *args, **kw):
             if R.get("moved"):
@@ -340,7 +356,8 @@ class Moving(unittest.TestCase):
 
     def test_a_part_moved_under_row_zero_brings_the_whole_band_up(self):
         R, nodes, strands = self.made()
-        out = offsets.apply(R, nodes, strands, [("n", "n", 2, None)])
+        out, moved = offsets.apply(R, nodes, strands, [("n", "n", 2, None)])
+        self.assertEqual(moved, {"n", "p", "q"})
         self.assertEqual(out["nrow"], dict(m=4, n=1, p=1, q=0))        # n, p, q two rows further down, m and its main two up
         self.assertEqual(out["srow"], dict(s=1, b=1, c=0, main=4))
         self.assertEqual(R["nrow"], dict(m=2, n=1, p=1, q=0))           # the rows given are not changed
@@ -362,7 +379,8 @@ class Moving(unittest.TestCase):
 
     def test_from_says_which_of_two_slopes(self):
         R, nodes, strands = self.two_slopes()
-        out = offsets.apply(R, nodes, strands, [("n", "n", 1, "m")])       # away from m: n and all beyond it, k included
+        out, moved = offsets.apply(R, nodes, strands, [("n", "n", 1, "m")])       # away from m: n and all beyond it, k included
+        self.assertEqual(moved, {"n", "p", "k", "q"})
         self.assertEqual(out["nrow"], dict(m=3, n=1, p=1, k=0, q=0))
         self.assertEqual(out["srow"], dict(b=1, c=1, d=0, main=3))
         with self.assertRaisesRegex(offsets.RowOffsetError, r'switch n: no sloped track into it comes from switch p, its "from"'):
@@ -374,7 +392,9 @@ class Moving(unittest.TestCase):
 
     def test_nothing_wanted_gives_the_same_rows(self):
         R, nodes, strands = self.made()
-        self.assertIs(offsets.apply(R, nodes, strands, []), R)
+        out, moved = offsets.apply(R, nodes, strands, [])
+        self.assertIs(out, R)
+        self.assertEqual(moved, set())
 
 
 if __name__ == "__main__":

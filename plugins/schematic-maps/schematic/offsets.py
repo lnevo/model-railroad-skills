@@ -169,13 +169,14 @@ def part_beyond(strands, n, cut):
 
 
 def apply(R, nodes, strands, wanted):
-    """The rows `R` with each wanted switch (resolve's result) and what hangs off it moved that many rows further from
-    the track its entering slope leaves; R is not changed. RowOffsetError when a switch has no such slope or one
+    """(rows, moved): the rows `R` with each wanted switch (resolve's result) and what hangs off it moved that many rows
+    further from the track its entering slope leaves, and the set of nodes so moved, by any key; R is not changed.
+    Each key is read on the rows the keys before it left. RowOffsetError when a switch has no such slope or one
     that cannot be lengthened (the part beyond joins back to the slope's other end). The rows are shifted back
     up if the move took the band under row 0."""
     if not wanted:
-        return R
-    srow, nrow = dict(R["srow"]), dict(R["nrow"])
+        return R, set()
+    srow, nrow, away = dict(R["srow"]), dict(R["nrow"]), set()
     for n, label, rows, frm in wanted:
         now = dict(R, srow=srow, nrow=nrow)
         sid, m = entering_slope(now, nodes, strands, n, label, frm)
@@ -183,6 +184,7 @@ def apply(R, nodes, strands, wanted):
         if m in moved_nodes:
             raise RowOffsetError(f"row_offset for switch {label}: what hangs off it joins back to the track its slope "
                                  "leaves (a loop), so the part cannot move as one")
+        away |= moved_nodes
         step = rows if nrow[n] > nrow[m] else -rows
         for k in moved | {sid}:         # the entering track too: its level run is at the switch, only its slope grows
             if k in srow:
@@ -194,4 +196,4 @@ def apply(R, nodes, strands, wanted):
     if low < 0:
         srow = {k: r - low for k, r in srow.items()}
         nrow = {k: r - low for k, r in nrow.items()}
-    return dict(R, srow=srow, nrow=nrow)
+    return dict(R, srow=srow, nrow=nrow), away
