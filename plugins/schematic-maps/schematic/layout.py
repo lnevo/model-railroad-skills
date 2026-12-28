@@ -4,7 +4,7 @@ import itertools
 
 from .columns import Unsettled, node_text, overlaps, place, spans
 from .core import JUNCTION, SchematicError, dedupe  # noqa: F401
-from . import offsets, rules, sides
+from . import mirror, offsets, rules, sides
 from .orient import build, columns, loops_of, orient, split_through_loops
 from .rows import Rows
 from .sweep import sweep
@@ -37,9 +37,9 @@ def describe_fault(f):
 
 def layout(g, opts, warnings):
     """Try the cheapest few orientations and keep the drawing with the fewest faults. Tracks named in the
-    `turnbacks` preference are turnbacks in every orientation tried. The `switch_side` and `row_offset` preferences
-    take no part in that choice: the drawing kept is the one made without them, and the parts they name are then moved
-    (turn_and_move)."""
+    `turnbacks` preference are turnbacks in every orientation tried. The `mirror`, `switch_side` and `row_offset`
+    preferences take no part in that choice: the drawing kept is the one made without them, and the parts they name are
+    then mirrored (mirror_parts) and moved (turn_and_move)."""
     best = None
     g, notes = split_through_loops(g)
     warnings.extend(notes)
@@ -91,7 +91,7 @@ def layout(g, opts, warnings):
         raise SchematicError(f"no drawing found: the column placement did not settle in any of the {len(found)} "
                              "orientations tried")
     warnings.extend(best[2])
-    return turn_and_move(best[1], g, opts, warnings)
+    return turn_and_move(mirror_parts(best[1], g, opts, warnings), g, opts, warnings)
 
 
 def turn_and_move(band, g, opts, warnings):
@@ -109,7 +109,7 @@ def turn_and_move(band, g, opts, warnings):
         out, score = move_out(dict(band), g, opts, notes, further)
         return score, out, notes, further
 
-    goal = len(faults(band)) + len(band["relaxed"])
+    goal = len(faults(band)) + len(band["relaxed"]) + len(band.get("crowded", ()))
     best = tried((0,) * len(parts))
     for _ in range(2):              # twice: a part may find room only once another has moved
         was = best[0]
@@ -146,6 +146,7 @@ def move_out(band, g, opts, warnings, further=()):
     a fault here, and is left on the band as "crowded" for the report. SwitchSideError or RowOffsetError when the
     drawing cannot take the preference."""
     order, enclosed, ev, notes, relaxed, rules_kept, rules_refused = band.pop("placing")
+    before = band.pop("crowded_before", None)       # set by mirror_parts: what the drawing without any key has
     nodes, strands = band["nodes"], band["strands"]
     wanted = offsets.resolve(nodes, opts)
     turned = sides.resolve(nodes, opts)
@@ -156,44 +157,184 @@ def move_out(band, g, opts, warnings, further=()):
         return band, None
     R, out_too = offsets.apply(R, nodes, strands, wanted)
     away = away | out_too
-    known, crowd = faults_outside(faults(band), strands, away), {pair_of(f) for f in crowded(band, order)}
-
-    def placed(xcons, refused, rounds=12):
-        for _ in range(rounds):
-            x, need, rel, xcons = hold_columns(nodes, strands, R, enclosed, opts, xcons, refused,
-                                               list(notes) if relaxed else None)
-            out = dict(band, nodes=nodes, R=R, x=x, need=need, relaxed=list(rel or []))
-            more = (slope_rules(out, ev) | column_holds(out, order, ev, set())[1]) - xcons - refused
-            if not more:
-                break
-            xcons |= more
-        new = [f for f in crowded(out, order) if pair_of(f) not in crowd]
-        return dict(out, crowded=new) if new else out
+    known = faults_outside(faults(band), strands, away)
+    crowd = before if before is not None else {pair_of(f) for f in crowded(band, order)}
 
     def score(t):
         found = faults(t) + t.get("crowded", [])
         return (end_violations(nodes, t["x"], g, opts), len(faults_outside(found, strands, away) - known),
                 len(found) + len(t["relaxed"]))
 
-    tries, failed = [], None
     # one round only for the held start: the rules that clear a fault of the moved part push the held tracks about again
-    for kept, refused, rounds in ((rules_kept, rules_refused, 12), ((), (), 12), (hold_still(band["x"], away), (), 1)):
-        try:
-            tries.append(placed(set(kept), set(refused), rounds))
-        except Unsettled as e:
-            failed = e
+    starts = ((rules_kept, rules_refused, 12), ((), (), 12), (hold_still(band["x"], away), (), 1))
+    tries, failed = placements(dict(band, nodes=nodes, R=R), (order, enclosed, ev, notes, relaxed), starts, opts, crowd)
     if not tries:
         named = " and ".join([f"switch_side for switch {label}" for label, _ in turned.values()]
                              + [f"row_offset for switch {label}" for _, label, _, _ in wanted])
         error = offsets.RowOffsetError if wanted else sides.SwitchSideError
         raise error(f"{named}: with the part moved {'out ' if wanted else ''}the columns cannot be placed: "
                     f"{failed}") from failed
-    out = min(tries, key=score)
+    out = min((t for t, _, _ in tries), key=score)
     if end_violations(nodes, out["x"], g, opts) > end_violations(nodes, band["x"], g, opts):
         keys = " and ".join(k for k, on in (("switch_side", turned), ("row_offset", wanted)) if on)
         warnings.append(f"{keys}: the moved part goes past an end that a preference places (the west end, or a "
                         "helix end's side)")
     return out, score(out)
+
+
+def placements(band, placing, starts, opts, crowd, folds=False, quick=False):
+    """([(drawing, its column rules, those refused)], why the last start that failed did): the columns of `band`, whose
+    nodes, strands and rows are final, placed from each of `starts`, (column rules, rules refused, rounds). `placing`:
+    (order, enclosed, ev, notes, relaxed) as the search left them. `crowd`: the crowded pairs that are not new. `folds`:
+    also slide a turnback clear of what it cuts (fold_rules), in every round and in FOLD_ROUNDS more, and a rule found
+    on the way never pushes out one that holds. `quick`: as columns.place takes it."""
+    order, enclosed, ev, notes, relaxed = placing
+    nodes, strands, R = band["nodes"], band["strands"], band["R"]
+    tries, failed = [], None
+
+    def placed(xcons, refused, rounds):
+        used = set()
+        for i in range(rounds + (FOLD_ROUNDS if folds else 0)):
+            x, need, rel, xcons = hold_columns(nodes, strands, R, enclosed, opts, xcons, refused,
+                                               list(notes) if relaxed else None, used if folds else (), quick)
+            out = {k: v for k, v in band.items() if k != "crowded"}
+            out.update(x=x, need=need, relaxed=list(rel or []))
+            used = set(xcons)
+            more = fold_rules(out, ev) if folds else set()
+            if not folds or i < rounds - 1:
+                more |= slope_rules(out, ev) | column_holds(out, order, ev, set())[1]
+            more -= xcons | refused
+            if not more:
+                break
+            xcons |= more
+        new = [f for f in crowded(out, order) if pair_of(f) not in crowd]
+        return (dict(out, crowded=new) if new else out), used, refused
+
+    for kept, refused, rounds in starts:
+        try:
+            tries.append(placed(set(kept), set(refused), rounds))
+        except Unsettled as e:
+            failed = e
+    return tries, failed
+
+
+FOLD_ROUNDS = 6         # how many more times a turnback of a mirrored drawing may slide clear of one more track
+
+
+def fold_rules(band, ev):
+    """Where a turnback cuts through a track, keep the track on the side of it that its two runs lie; where it meets
+    another turnback the same way round, keep the one between the other's runs inside it. Where a track that is
+    all slope cuts through one that ends before it arrives, keep it clear of that end (slope_rules reads such a slope
+    only as leaving its first switch)."""
+    nodes, strands, drawn = band["nodes"], band["strands"], paths(band)
+    found = set()
+    rows = lambda t: sorted(band["R"]["srow"][s] for s in (*nodes[t]["ins"].values(), *nodes[t]["outs"].values()))
+    for _, k1, _, k2, _ in faults(band):
+        for t, k in ((k1, k2), (k2, k1)):
+            if t in strands:
+                (u, v), end = (strands[t][w][0] for w in ("src", "dst")), strands[k]["dst"][0] if k in strands else None
+                if end not in (None, u, v) and len(drawn[t]) == 2 and drawn[t][0][1] != drawn[t][1][1] and \
+                        ev[u] < ev[end] < ev[v]:
+                    found.add((end, v, abs(drawn[t][0][1] - drawn[t][1][1])))
+                continue
+            if k not in strands:
+                (a, b), (c, d) = rows(t), rows(k)
+                if nodes[t]["kind"] == nodes[k]["kind"] and a <= c and d <= b and (a, b) != (c, d):     # k is inside t
+                    found.add((k, t, 1) if nodes[t]["kind"] == "turnR" else (t, k, 1))
+                continue
+            u, v = strands[k]["src"][0], strands[k]["dst"][0]
+            if nodes[t]["kind"] == "turnR" and v != t:
+                found.add((v, t, 4 if nodes[v].get("sub") == "helix" else 1))      # room for the helix box, as in place
+            elif nodes[t]["kind"] == "turnL" and u != t:
+                found.add((t, u, 4 if nodes[u].get("sub") == "helix" else 1))
+    return found
+
+
+def mirror_parts(band, g, opts, warnings):
+    """The finished drawing with the part beyond each `mirror` switch's leg turned west for east (mirror_one), one key
+    after the other. The band has "crowded_before" for move_out when a key was applied."""
+    wanted = mirror.resolve(g, opts)
+    if not wanted:
+        return band
+    crowd, kept = {pair_of(f) for f in crowded(band, band["placing"][0])}, wanted_turnbacks(g, opts)
+    for label, part, border in wanted:
+        mirror.check_border(band, label, border, opts, kept)
+        band, g = mirror_one(band, g, label, part, border, opts, warnings, crowd)
+    return dict(band, crowded_before=crowd)
+
+
+def mirror_one(band, g, label, part, border, opts, warnings, crowd):
+    """(drawing, graph) with one part mirrored (mirror.flipped), on the rows (mirror.rows_to_try) and columns that leave
+    the fewest faults. Each arrangement is judged first on its least columns, which are quick to place; the first, the
+    nearest first, that has no more faults and no more ends out of place than the drawing before, there and with the
+    slack spread, is taken. When there is none, the FULL_TRIES best are spread too, and the one with fewer new faults
+    between two tracks that did not move, then fewer faults, then fewer ends out of place, is kept, the nearest on a tie
+    (ends come last here, unlike in move_out: an end in the part belongs on the other side now). MirrorError when no
+    columns can be placed."""
+    order, enclosed, _, notes, relaxed, rules_kept, rules_refused = band["placing"]
+    g, nodes, strands, away = mirror.flipped(band, g, label, part, border)
+    ev = mirror.left_to_right(nodes, strands, band["x"], part, border)
+    order = [k for k in order if k in strands] + sorted(k for k in strands if k not in band["strands"])
+    tail = mirror.tail_of(g, part, border)
+    inside, behind = (of | {t for t, d in band["nodes"].items() if d["kind"].startswith("turn") and t in nodes
+                            and mirror.next_to(band, t) <= of} for of in (part, tail))       # with their own turnbacks
+    room = lambda n: 4 if nodes[n].get("sub") == "helix" else 1
+    facing = {(t, n, room(n)) for t, ids in enclosed.items() if t in inside for s in ids if s in strands
+              for n in (strands[s]["src"][0],) if n in inside}       # what a turnback of the part held on its other side
+    enclosed = {t: [s for s in ids if s in strands and s not in away] for t, ids in enclosed.items()
+                if t in nodes and t not in away}
+    kept, refused = ({r for r in mirror.reflected(rules_, inside) if r[0] in nodes and r[1] in nodes}
+                     for rules_ in (rules_kept, rules_refused))
+    held = hold_still(band["x"], inside | behind | (set(band["nodes"]) - set(nodes))) | facing
+    held |= hold_still({n: band["x"][n] for n in behind}, set())
+    starts = ((held | hold_still({n: -band["x"][n] for n in inside}, set()), (), 1), (held, (), 1),
+              (kept | facing, refused, 12), (facing, (), 12))
+    away |= tail | {k for k, s in strands.items() if {s["src"][0], s["dst"][0]} & tail}
+    known = faults_outside(faults(band), strands, away)
+    was = end_violations(band["nodes"], band["x"], g, opts)
+    goal = len(faults(band)) + len(band["relaxed"]) + len(band.get("crowded", ()))
+    placing = (order, enclosed, ev, notes, relaxed)
+    base = dict(band, nodes=nodes, strands=strands, turnbacks={s["edge"] for sid, s in strands.items() if sid != s["edge"]})
+    failed = "no rows let each switch at its ends keep its level leg and its side"
+
+    def tried(R, start, quick):
+        """(score, drawing, its column rules, those refused), or None when the columns cannot be placed."""
+        nonlocal failed
+        got, why = placements(dict(base, R=R), placing, (start,), opts, crowd, folds=True, quick=quick)
+        failed = why or failed
+        for out, used, no in got:
+            found = faults(out) + out.get("crowded", [])
+            return (len(faults_outside(found, strands, away) - known), len(found) + len(out["relaxed"]),
+                    end_violations(nodes, out["x"], g, opts)), out, used, no
+
+    def clean(score):
+        return not score[0] and score[1] <= goal and score[2] <= was
+
+    def first_or_best():
+        quick, full = [], []
+        for R, start in itertools.product(mirror.rows_to_try(band, strands, part, border, tail), starts):
+            got = tried(R, start, True)
+            if got and clean(got[0]):
+                full += [t for t in (tried(R, (got[2], got[3], 1), False),) if t]
+                if full and clean(full[-1][0]):
+                    return full[-1]
+            elif got:
+                quick.append((got[0], len(quick), R, (got[2], got[3], 1)))
+        for _, _, R, start in sorted(quick, key=lambda q: q[:2])[:FULL_TRIES]:
+            full += [t for t in (tried(R, start, False),) if t]
+        return min(full, key=lambda t: t[0], default=None)
+
+    best = first_or_best()
+    if best is None:
+        raise mirror.MirrorError(f"mirror for switch {label}: the mirrored part cannot be placed: {failed}")
+    score, out, used, no = best
+    if score[2] > was:
+        warnings.append(f"mirror: what lies beyond switch {label} goes past an end that a preference places (the west "
+                        "end, or a helix end's side)")
+    return dict(out, placing=(*placing, used, no)), g
+
+
+FULL_TRIES = 8          # how many arrangements of a mirrored part that all have faults are drawn in full to compare
 
 
 def hold_still(x, away):
@@ -245,22 +386,23 @@ def crowded(band, order):
     return found
 
 
-def hold_columns(nodes, strands, R, enclosed, opts, xcons, refused, rel):
+def hold_columns(nodes, strands, R, enclosed, opts, xcons, refused, rel, sure=(), quick=False):
     """columns.place for the rows `R` under the column rules `xcons`; `rel` is None, or the relaxed pass's notes so far.
-    Returns (x, need, notes, the rules kept); the rules that cannot hold are added to `refused`."""
+    Returns (x, need, notes, the rules kept); the rules that cannot hold are added to `refused`,
+    those in `sure` (known to hold together) never. `quick`: as columns.place takes it."""
     try:
         tried = None if rel is None else list(rel)      # a try that fails leaves no notes behind
-        x, need = place(nodes, strands, R, enclosed, opts, xcons, relaxed=tried)
+        x, need = place(nodes, strands, R, enclosed, opts, xcons, relaxed=tried, quick=quick)
         return x, need, tried, xcons
     except Unsettled:               # a clearance rule that cannot hold with the new rows: keep the ones that can
-        kept = set()
-        for rule in sorted(xcons):
+        kept = set(sure)
+        for rule in sorted(xcons - kept):
             try:
                 place(nodes, strands, R, enclosed, opts, kept | {rule}, relaxed=None if rel is None else [], check=True)
                 kept.add(rule)
             except Unsettled:
                 refused.add(rule)
-        x, need = place(nodes, strands, R, enclosed, opts, kept, relaxed=rel)
+        x, need = place(nodes, strands, R, enclosed, opts, kept, relaxed=rel, quick=quick)
         return x, need, rel, kept
 
 
