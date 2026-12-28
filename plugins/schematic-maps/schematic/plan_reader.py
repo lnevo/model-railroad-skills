@@ -517,13 +517,15 @@ def read(path, skip=None, parts=None, z_range=None, main_section="Mainline"):
         cand = []
         for n, near in near_parts.items():
             close = [c for c in near if c[0] <= MATCH_REACH_CM]
-            over = [c for c in close if c[0] <= close[0][0] + COINCIDE_CM]
-            if len(over) > 1:       # parts lying over each other (two levels): another whose legs lie much better
-                turned = {c: pair_legs(list(nodes[n]["dirs"].values()), parts[c[1]]["eps"])[0] for c in over}
-                best = min(over, key=turned.get)
-                if turned[best] + LEGS_TURN < turned[close[0]]:
-                    close.remove(best)
-                    close.insert(0, best)
+            ways = list(nodes[n]["dirs"].values())
+            # parts lying over each other (two levels): another whose legs lie much better. A part with fewer ends than
+            # the junction has legs (a turnout over a double crossover) cannot be it
+            turned = {c: pair_legs(ways, parts[c[1]]["eps"])[0] for c in close
+                      if c[0] <= close[0][0] + COINCIDE_CM and len(parts[c[1]]["eps"]) >= len(ways)}
+            best = min(turned, key=turned.get, default=None)
+            if best and turned[best] + LEGS_TURN < turned.get(close[0], math.inf):
+                close.remove(best)
+                close.insert(0, best)
             cand += [(rank, dist, n, i, z) for rank, (dist, i, z) in enumerate(close)]
         used_n, used_i, hits, matched = set(), set(), 0, []
         for _, dist, n, i, z in sorted(cand):   # best fit first, then nearest; one plan part per junction

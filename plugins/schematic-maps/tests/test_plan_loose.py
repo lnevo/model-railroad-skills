@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import example
 import helpers
 from schematic import anyplan as A
 from schematic import edits, layout, plan_reader
@@ -151,6 +152,18 @@ class DrawnSymbols(unittest.TestCase):
             path.write_text(text)
             g = plan_reader.read(str(path), None, parts)
         self.assertEqual((g["nodes"]["S4"]["label"], g["nodes"]["S5"]["label"]), ("T4", "T5"))
+
+    def test_a_turnout_over_a_double_crossover_on_another_level(self):
+        x, y = example.DX[1][2]
+        for off in (0.0, 0.5, 1.4, 3.0):
+            for own in (0.0, 1.0):          # with the crossover's own part exact, or a little off so the turnout is nearer
+                with self.subTest(off=off, own=own):
+                    parts = example_parts()
+                    for e in parts[example.DX[1][1]]["eps"]:
+                        e["x"] += own
+                    parts.append(switch(x + off, y, 40.0))
+                    g = plan_reader.read(str(helpers.folder() / "plan.xml"), None, parts)
+                    self.assertEqual((g["nodes"]["DX"]["label"], g["nodes"]["DX"]["z"]), ("T14", 0.0))
 
     def test_an_evenly_spaced_ladder_is_not_taken_at_half_its_size(self):
         ladder = [(30 * i, 8 * i, 1) for i in range(8)]
