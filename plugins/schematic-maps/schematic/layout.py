@@ -96,27 +96,37 @@ def layout(g, opts, warnings):
 def move_out(band, g, opts, warnings):
     """The finished drawing with each `row_offset` switch and what hangs off it moved out (offsets.apply). Only the
     columns are placed again: the orientation and the rows are the ones the search chose, so a fault the move makes
-    stays on the band and is reported. RowOffsetError when the drawing cannot take the preference."""
-    order, enclosed, ev, notes, relaxed = band.pop("placing")
+    stays on the band and is reported. They are placed under the column rules the search settled with, which keep
+    apart tracks the move does not touch, and again from no rules; the drawing with fewer ends out of place, then
+    fewer faults, is kept (the first on a tie). RowOffsetError when the drawing cannot take the preference."""
+    order, enclosed, ev, notes, relaxed, rules_kept, rules_refused = band.pop("placing")
     nodes, strands = band["nodes"], band["strands"]
     wanted = offsets.resolve(nodes, opts)
     if not wanted:
         return band
     R = offsets.apply(band["R"], nodes, strands, wanted)
-    xcons, refused = set(), set()
-    for _ in range(12):
-        try:
+    def placed(xcons, refused):
+        for _ in range(12):
             x, need, rel, xcons = hold_columns(nodes, strands, R, enclosed, opts, xcons, refused,
                                                list(notes) if relaxed else None)
+            out = dict(band, R=R, x=x, need=need, relaxed=list(rel or []))
+            more = (slope_rules(out, ev) | column_holds(out, order, ev, set())[1]) - xcons - refused
+            if not more:
+                break
+            xcons |= more
+        return out
+
+    tries, failed = [], None
+    for start in ((rules_kept, rules_refused), (set(), set())):
+        try:
+            tries.append(placed(set(start[0]), set(start[1])))
         except Unsettled as e:
-            named = " and ".join(label for _, label, _, _ in wanted)
-            raise offsets.RowOffsetError(f"row_offset for switch {named}: with the part moved out the columns cannot "
-                                         f"be placed: {e}") from e
-        out = dict(band, R=R, x=x, need=need, relaxed=list(rel or []))
-        more = (slope_rules(out, ev) | column_holds(out, order, ev, set())[1]) - xcons - refused
-        if not more:
-            break
-        xcons |= more
+            failed = e
+    if not tries:
+        named = " and ".join(label for _, label, _, _ in wanted)
+        raise offsets.RowOffsetError(f"row_offset for switch {named}: with the part moved out the columns cannot "
+                                     f"be placed: {failed}") from failed
+    out = min(tries, key=lambda t: (end_violations(nodes, t["x"], g, opts), len(faults(t)) + len(t["relaxed"])))
     if end_violations(nodes, out["x"], g, opts) > end_violations(nodes, band["x"], g, opts):
         warnings.append("row_offset: the moved part goes past an end that a preference places (the west end, or a "
                         "helix end's side)")
@@ -226,7 +236,7 @@ def layout_one(g, sig, T, opts, warnings, relax=False, big=False):
             notes = list(rel or [])         # what relax_rows alone noted, for move_out
             x, need, rel, xcons = hold_columns(nodes, strands, R, enclosed, opts, xcons, refused, rel)
             band = dict(nodes=nodes, strands=strands, R=R, x=x, need=need, turnbacks=T, relaxed=list(rel or []),
-                        placing=(order, enclosed, ev, notes, relax))
+                        placing=(order, enclosed, ev, notes, relax, set(xcons), set(refused)))
             clash, apart = column_holds(band, order, ev, rows.extra)
             more = (slope_rules(band, ev) | apart) - xcons - refused
             if not clash and not more:

@@ -255,13 +255,23 @@ class DrawnAsWithoutIt(unittest.TestCase):
                            "3", {"3": 1, "e3": 1, "e4": 1})
         self.assertTrue(layout.check(out))
 
+    def test_the_rules_the_search_settled_with_hold_through_the_move(self):
+        spec = "1B-3B 200,2B-3C 30,4B-1C 400,4C-e0 200,4A-e1 100,2A-e2 200,2C-e3 100,1A-e4 50,3A-e5 400"
+        out = self.compare(spec, "2", {"2": 1, "e2": 1, "e3": 1})
+        self.assertEqual(layout.check(out), [])       # from no rules alone, two tracks outside the part clash
+
+    def test_the_columns_from_no_rules_are_kept_when_they_fault_less(self):
+        spec = "3C-2C 30,1C-3A 30,1A-3B 300,2B-e0 100,2A-e1 100,1B-e2 200"
+        out = solve(made_up(spec), row_offset={"3": 1})
+        self.assertEqual(len(layout.check(out)), 1)   # under the settled rules alone, four faults
+
     def test_a_part_that_goes_past_the_declared_west_end_is_warned_of(self):
-        g = made_up("1A-2B 400,2C-3B 300,2A-4C 100,1B-e0 100,1C-e1 50,3A-e2 30,3C-e3 300,4A-e4 100,4B-e5 300")
-        g["edges"][4]["names"] = ["West"]
+        g = made_up("1B-3C 50,1A-2A 200,1C-2B 400,3B-e0 30,2C-e1 300,3A-e2 200")
+        g["edges"][3]["names"] = ["West"]
         opts = dict(sheet.DEFAULTS, left_end="West")
         plain, moved = [], []
         layout.layout(g, opts, plain)
-        layout.layout(g, dict(opts, row_offset={"3": 2}), moved)
+        layout.layout(g, dict(opts, row_offset={"1": 1}), moved)
         self.assertEqual([w for w in plain if "row_offset" in w], [])
         self.assertEqual(len([w for w in moved if "row_offset: the moved part goes past an end" in w]), 1, moved)
 
