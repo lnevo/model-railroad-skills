@@ -5,7 +5,7 @@ import math
 import random
 import time
 
-from .core import JUNCTION, TAU, SchematicError, tidy
+from .core import JUNCTION, TAU, SchematicError, check_legs, tidy
 
 
 
@@ -394,6 +394,7 @@ def orient(g, max_turnbacks=3, keep=10, require=(), log=None, seconds=RAISE_SECO
     """The cheapest ways to face every switch, best first: (facing, turnback edges). `require`: edge ids that are
     turnbacks in every way tried (the `turnbacks` preference), on top of up to max_turnbacks others. When nothing is
     found at that cap, it rises one at a time up to the plan's independent loops plus 2 (each step passed to `log`)."""
+    check_legs(g)
     g, _ = split_through_loops(g)
     sw = [e for e in g["edges"] if all(g["nodes"][n]["kind"] in JUNCTION for n in (e["u"], e["v"]))]
     must = [e for e in sw if e["id"] in set(require)]
