@@ -40,6 +40,7 @@ import sys
 from pathlib import Path
 
 from .pieces import bezier_geometry, wrap_deg
+from .like import order as like_order
 from .plan_reader import PlanError, pair_legs
 
 SNAP_CM = 0.15          # two ends this close (in plan) are on one spot
@@ -421,6 +422,8 @@ def add_cut_stubs(graph, cuts, cut_z):
         used[e["u"]].add(e["up"])
         used[e["v"]].add(e["vp"])
     done = []
+    like = graph.get("like")           # plan --like: the stubs of an earlier graph, to add them as it had them
+    old = {(s["node"], s["port"]): s for s in like["stubs"]} if like else {}
     runs_at = collections.Counter(c[side][0] for c in cuts for side in ("low", "high"))
     lacks = {n: sorted({"A", "B", "C"} - used[n]) for n in by_t.values()}
     for c in cuts:
@@ -448,6 +451,19 @@ def add_cut_stubs(graph, cuts, cut_z):
                     raise PlanError(f"{t}: its run through the {cut_z} cm cut leaves by leg {leg}, but the graph has other "
                                     "track there: the switch does not lie as in this plan")
             end, eid = f"CUT:{t}{leg if count > 1 else ''}", f"e{len(edges)}"
+            was = old.pop((n, leg), None)
+            if like:
+                taken = {e["id"] for e in edges} | {s["id"] for s in like["stubs"]}
+                k = len(edges)
+                while f"e{k}" in taken:
+                    k += 1
+                eid = was["id"] if was else f"e{k}"
+                held = {s["end"] for s in like["stubs"]}
+                if was:
+                    end = was["end"]
+                else:
+                    while end in N or end in held:
+                        end += "n"
             if end in N or any(e["id"] == eid for e in edges):
                 raise PlanError(f"{t} already has a cut stub, or the graph's edge ids are not e0 to e{len(edges) - 1}")
             way = N[n].get("dirs", {}).get(leg)                  # set the end a little way out along that leg
@@ -455,10 +471,16 @@ def add_cut_stubs(graph, cuts, cut_z):
                 raise PlanError(f"{t} has no direction for its leg {leg}, so its cut stub has nowhere to go")
             xy = [round(N[n]["xy"][i] + STUB_PX * way[i], 2) for i in (0, 1)]
             N[end] = dict(kind="end", label="", xy=xy, district=N[n].get("district", ""), cut=cut_z)
-            edges.append(dict(u=n, up=leg, v=end, vp="E", names=[], cm=round(cm, 1), link=False, main=False,
+            u, up, v, vp = (end, "E", n, leg) if was and was["end_is_u"] else (n, leg, end, "E")
+            edges.append(dict(u=u, up=up, v=v, vp=vp, names=[], cm=round(cm, 1), link=False, main=False,
                               district=N[n].get("district", ""), hidden=False, id=eid))
             used[n].add(leg)
             done.append(t)
+    if like:
+        for node, port in old:
+            print(f"warning: like: the old cut stub of {node} leg {port} has no run through the cut now", file=sys.stderr)
+        like_order(graph, like["nodes"], like["edges"])
+        del graph["like"]
     return done
 
 

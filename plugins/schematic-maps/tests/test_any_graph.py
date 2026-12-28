@@ -11,7 +11,8 @@ from pathlib import Path
 import helpers  # noqa: F401  (puts the plugin on the module path)
 from schematic import any_graph as G
 from schematic import anyplan as A
-from schematic import cli, core
+from schematic import cli, core, edits, like
+from schematic.core import SchematicError
 from schematic.plan_reader import PX_PER_CM, PlanError
 from test_anyplan import curve, end, name, text
 
@@ -204,6 +205,108 @@ class Review(Folder):
     def test_no_switch_in_the_height_range_is_said_so(self):
         with self.assertRaisesRegex(PlanError, "no switches between 50 and 60 cm"):
             self.graph(self.base, z_range=(50, 60))
+
+
+class Like(Folder):
+    def old(self, g):
+        """The graph as another reader might write it: other keys and ids, another order, tracks from the other end."""
+        key = {n: f"OLD{i}" for i, n in enumerate(g["nodes"])}
+        nodes = {key[n]: dict(d) for n, d in reversed(list(g["nodes"].items()))}
+        edges = [dict(e, u=key[e["v"]], up=e["vp"], v=key[e["u"]], vp=e["up"], id=f"e{len(g['edges']) - i + 9}", cm=1.0)
+                 for i, e in enumerate(g["edges"])]
+        return dict(nodes=nodes, edges=edges[::-1])
+
+    def shape(self, g):
+        return list(g["nodes"]), [(e["id"], e["u"], e["up"], e["v"], e["vp"]) for e in g["edges"]]
+
+    def test_keys_ids_direction_and_order_are_the_old_graphs(self):
+        g = G.read(self.any)
+        old = self.old(g)
+        new = G.read(self.any)
+        notes = like.apply(new, old)
+        self.assertEqual(self.shape(new), self.shape(old))
+        self.assertEqual(sorted(e["cm"] for e in new["edges"]), sorted(e["cm"] for e in g["edges"]))   # the plan's
+        self.assertEqual(len(notes), 1)
+
+    def test_new_things_come_after_and_gone_ones_are_noted(self):
+        old = self.old(G.read(self.any, leave_out=["Loose*"]))
+        old["nodes"]["GONE"] = dict(kind="switch", xy=[9000.0, 9000.0])
+        new = G.read(self.any)
+        notes = like.apply(new, old)
+        self.assertEqual(list(new["nodes"])[:len(old["nodes"]) - 1], [n for n in old["nodes"] if n != "GONE"])
+        self.assertTrue(any("junction GONE" in n for n in notes))
+        self.assertEqual(sum("new: track" in n for n in notes), 3)
+        ids = [e["id"] for e in new["edges"]]
+        self.assertEqual(len(ids), len(set(ids)))
+
+    def test_a_junction_that_could_be_either_of_two_stops(self):
+        g = G.read(self.any)
+        old = self.old(g)
+        twin = next(d for d in old["nodes"].values() if d["kind"] == "switch")
+        old["nodes"]["TWIN"] = dict(twin, xy=[twin["xy"][0] + 1.0, twin["xy"][1]])
+        with self.assertRaisesRegex(PlanError, "cannot be matched"):
+            like.apply(G.read(self.any), old)
+
+    def test_another_plan_stops(self):
+        old = self.old(G.read(self.any))
+        for d in old["nodes"].values():
+            d["xy"] = [d["xy"][0] + 5000.0, d["xy"][1]]
+        with self.assertRaisesRegex(PlanError, "same plan"):
+            like.apply(G.read(self.any), old)
+
+    def test_cut_stubs_come_back_as_the_old_graph_had_them(self):
+        ramp = (name("P-2", SYSTEM) + end(120.0, 100.0, 0.0, WEST, SYSTEM) + end(320.0, 100.0, 20.0, EAST, SYSTEM)
+                + curve([(120.0 + 200.0 * k / 3, 100.0) for k in range(4)]))
+        write(self.tmp, b"\x00" * 16 + layer(1, "A") + turnout(100.0, 100.0, 1) + ramp
+              + turnout(340.0, 100.0, -1, z=20.0))
+        parts = A.read(self.any)
+        graphs = [G.read(self.any, z_range=r) for r in ((-5, 5), (15, 25))]
+        A.stub_graphs(parts, 10.0, graphs)
+        # the old graph: the stub track first, written from its end, under other names
+        old = json.loads(json.dumps(graphs[0]))
+        stub = next(e for e in old["edges"] if e["v"].startswith("CUT:"))
+        stub.update(u="CUT:T9", up="E", v=stub["u"], vp=stub["up"], id="e77")
+        old["nodes"]["CUT:T9"] = old["nodes"].pop("CUT:T0")
+        old["edges"].remove(stub)
+        old["edges"].insert(0, stub)
+        old["nodes"] = dict([("CUT:T9", old["nodes"].pop("CUT:T9"))] + list(old["nodes"].items()))
+        new = G.read(self.any, z_range=(-5, 5))
+        like.apply(new, old)
+        self.assertIn("like", new)
+        other = G.read(self.any, z_range=(15, 25))
+        A.stub_graphs(parts, 10.0, [new, other])
+        self.assertNotIn("like", new)
+        self.assertEqual(self.shape(new), self.shape(old))
+        with self.assertRaises(PlanError):          # a second run adds nothing
+            A.stub_graphs(parts, 10.0, [new, other])
+
+    def test_the_command_takes_its_own_output_as_the_old_graph(self):
+        out = self.tmp / "g.json"
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            self.assertEqual(cli.run(["plan", str(self.any), str(out)]), 0)
+            first = json.loads(out.read_text())
+            self.assertEqual(cli.run(["plan", str(self.any), str(out), "--like", str(out)]), 0)
+        again = json.loads(out.read_text())
+        self.assertEqual(self.shape(again), self.shape(first))
+        self.assertEqual(again["edges"], first["edges"])
+
+
+class Hidden(Folder):
+    def graph(self, *tracks, **ed):
+        g = G.read(self.any)
+        edits.apply_edits(g, [dict(op="hidden", tracks=list(tracks), **ed)])
+        return g
+
+    def test_the_track_on_that_leg_is_hidden(self):
+        g = self.graph(dict(cm=[110, 100], leg="B"))
+        (e,) = [e for e in g["edges"] if e["hidden"]]
+        self.assertEqual({e["u"], e["v"]}, {"S110.0_100.0z0.0", "S160.0_100.0z0.0"})
+
+    def test_bad_entries_stop(self):
+        for track in (dict(cm=[110, 100]), dict(cm=[0, 0], leg="B"), dict(cm=[110, 100], leg="D"),
+                      dict(cm=[110, 100], leg="B", what=1), dict(cm="x", leg="B")):
+            with self.assertRaises(SchematicError, msg=track):
+                self.graph(track)
 
 
 class Command(Folder):

@@ -23,7 +23,7 @@ import re
 import sys
 from pathlib import Path
 
-from . import (any_graph, anyplan, cats, detail, le, fingerprint, label_check, layers, panel_reader, pieces, plan_reader, report,
+from . import (any_graph, anyplan, cats, detail, le, fingerprint, label_check, layers, like, panel_reader, pieces, plan_reader, report,
                sheet, signal_reader)
 from .core import SchematicError
 from .plan_reader import PlanError
@@ -64,6 +64,8 @@ def run(argv=None):
     p.add_argument("--leave-out", action="append", default=[], metavar="LAYER",
                    help=".any only: leave out the track on layers matching this (wildcards; repeat)")
     p.add_argument("--largest", action="store_true", help=".any only: keep only the largest connected piece")
+    p.add_argument("--like", metavar="OLD.json",
+                   help=".any only: keep the node keys, edge ids, directions and order of this earlier graph")
 
     p = sub.add_parser("pieces", help="every track piece in AnyRail's JMRI export, told by its geometry")
     p.add_argument("export")
@@ -170,10 +172,18 @@ def run(argv=None):
                 if a.parts:
                     raise SchematicError("--parts goes with an XML export; a .any file holds its own parts")
                 dm = any_graph.read_district_map(a.district_map) if a.district_map else None
+                old = None
+                if a.like:          # read before anything is written: it may be the output file itself
+                    try:
+                        old = json.loads(Path(a.like).read_text())
+                    except (OSError, ValueError) as e:
+                        raise SchematicError(f"{a.like}: cannot read the graph ({e})") from None
                 g = any_graph.read(a.export, a.section, z_range, a.main_section, dm, a.leave_out, a.largest)
+                if old is not None:
+                    g["notes"] += like.apply(g, old, a.like)
             else:
-                if a.district_map or a.leave_out or a.largest:
-                    raise SchematicError("--district-map, --leave-out and --largest go with a .any plan, not an export")
+                if a.district_map or a.leave_out or a.largest or a.like:
+                    raise SchematicError("--district-map, --leave-out, --largest and --like go with a .any plan, not an export")
                 parts = json.load(open(a.parts)) if a.parts else None
                 g = plan_reader.read(a.export, a.section, parts, z_range, a.main_section)
             json.dump(g, open(a.out, "w"), indent=1)
