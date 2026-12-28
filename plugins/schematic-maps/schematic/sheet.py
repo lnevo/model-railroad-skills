@@ -146,7 +146,7 @@ def build_input(graph, name, opts, tracks, log, milepost=None, prepared=None):
             unturned = sides.on_band(sub["nodes"], opts)
             unmirrored = mirror.on_band(sub["nodes"], opts)
             unslid = along.on_band(sub["nodes"], opts)
-            unaligned = align.on_band(sub["nodes"], opts)
+            unaligned = align.on_band(sub, opts)
             log.append(f"{title}: not drawn, {e}" + "".join(
                 f"; its {key} for switch {', '.join(labels)} is not applied"
                 for key, labels in (("mirror", unmirrored), ("switch_side", unturned), ("row_offset", lost),

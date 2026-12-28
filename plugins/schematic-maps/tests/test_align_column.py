@@ -15,6 +15,9 @@ from schematic.core import SchematicError
 from test_row_offset import branches, made_up, two_pieces, where
 
 UPPER = "11A-e0 300,11B-12B 1500,11C-13A 200,13B-12C 1200,13C-e1 100,12A-e2 300"      # a runaround: 13, with a spur, on the siding
+LINE = UPPER.replace("12A-e2 300", "12A-14A 1500,14B-e2 1500,14C-e3 900")             # the runaround with a switch beyond it
+SPURS = "1A-e0 300,1B-2A 300,1C-e1 50,2B-3B 900,2C-e2 50,3C-e3 50,3A-4A 900,4B-e4 1500,4C-e5 1500"      # room to spare
+RUNGS = "1A-e0 300,2B-e1 300,1C-2C 30,1B-3B 900,2A-4A 900,3C-4C 30,3A-e2 300,4B-e3 300"     # two tracks, two crossovers
 SIDING = "1A-e0 300,1B-2C 900,1C-2B 800,2A-e1 300"         # each track slopes at one switch, at opposite ends
 
 
@@ -136,10 +139,110 @@ class InLine(unittest.TestCase):
         self.check(s, ("10", "11"), ("12", "31"))
 
     def test_a_crossovers_other_half_slides_along_and_the_log_names_this_key(self):
-        ring = "1A-e0 300,2B-e1 300,1C-2C 30,1B-3B 900,2A-4A 900,3C-4C 30,3A-e2 300,4B-e3 300"
-        s = lined({"1": "13"}, graphs={"upper": made_up(UPPER), "lower": made_up(ring)})
+        s = lined({"1": "13"}, graphs={"upper": made_up(UPPER), "lower": made_up(RUNGS)})
         self.check(s, ("1", "13"))
         self.assertTrue(any("align_column: switch 2 moves along with switch 1" in line for line in s.log), s.log)
+
+
+class OnlyWhatMust(unittest.TestCase):
+    """Everything but the named switch, what goes with it and what is in its way stays in its column."""
+
+    def moved(self, value, page=None, **lower):
+        """({switch or end: columns it moved}, how much wider the band got, the sheet), counted from the band's left edge."""
+        graphs = {"upper": made_up(LINE), "lower": made_up(SPURS)}
+        s = lined(value, page, graphs, **lower)
+        a, b = (band_of(x, "Lower")["x"] for x in (drawn(graphs, {"lower": lower}, page), s))
+        at = spots(s)
+        for one, two in value.items():
+            self.assertAlmostEqual(at[one], at[two], delta=0.1)
+        self.assertEqual(s.faults()["Lower level"], [])
+        low, low2 = min(a.values()), min(b.values())
+        by = {n: b[n] - low2 - a[n] + low for n in a}
+        return {n: c for n, c in by.items() if c}, max(b.values()) - low2 - max(a.values()) + low, s
+
+    def test_the_rest_holds_its_column_and_spare_columns_are_used(self):
+        for page in (None, {"equal_width": True}):
+            for value, want in (({"1": "13"}, {"1": 2, "2": 2, "e1": 2, "e2": 2}),
+                                ({"2": "12"}, {"2": 4, "e2": 4, "3": 1, "e3": 1}),
+                                ({"3": "14"}, {"3": 4, "e3": 4, "4": 1}),
+                                ({"2": "11"}, {"2": -3, "e2": -3, "1": -2, "e1": -3})):
+                with self.subTest(page=page, value=value):
+                    by, wider, s = self.moved(value, page)
+                    self.assertEqual((by, wider), (want, 0))
+                    self.assertNotIn("nudge", band_of(s, "Lower"))
+
+    def test_the_band_gets_wider_only_by_what_is_missing(self):
+        by, wider, s = self.moved({"4": "11"})
+        self.assertEqual(wider, 3)
+        self.assertEqual(abs(band_of(s, "Lower")["nudge"]), 14)
+
+    def test_switches_of_one_column_stay_in_one_where_there_is_room(self):
+        nodes = {n: {"kind": "end" if n == "e" else "switch"} for n in "abcde"}
+        x, new = {"a": 0, "b": 4, "c": 4, "e": 7, "d": 9}, {"a": 3, "b": 6, "c": 5, "e": 7, "d": 9}
+        near = lambda gap: [("a", "b", 3, ()), ("a", "c", 2, ()), ("c", "e", 2, ()), ("c", "d", gap, ())]
+        self.assertEqual(along.stacked(nodes, x, new, {"a": 3}, near(3)), dict(new, c=6, e=8))  # an end is pushed for it
+        self.assertEqual(along.stacked(nodes, x, new, {"a": 3}, near(4)), new)                  # a switch is not
+        self.assertEqual(along.stacked(nodes, x, new, {"a": 3, "e": 7}, near(3)), new)
+
+    def test_one_that_column_offset_pushed_into_its_place_or_out_of_it(self):
+        n = 0
+        for other, by in (("3", 2), ("3", -5), ("2", 4), ("4", -4), ("1", 5)):
+            for one in "1234":
+                for two in ("11", "12", "13", "14"):
+                    if one == other:
+                        continue
+                    try:
+                        self.moved({one: two}, column_offset={other: by})
+                    except align.AlignError as e:
+                        self.assertIn("too near each other", str(e))
+                        continue
+                    n += 1
+        self.assertGreater(n, 20)
+
+    def test_two_that_only_a_wider_band_can_part(self):
+        graphs = {"upper": made_up(UPPER), "lower": made_up(SPURS)}
+        with self.assertRaisesRegex(align.AlignError, "too near each other"):
+            lined({"1": "11", "4": "13"}, None, graphs)
+        s = lined({"1": "11", "4": "13"}, {"equal_width": True}, graphs)        # narrower columns: more of them in between
+        at = spots(s)
+        self.assertAlmostEqual(at["1"], at["11"], delta=0.1)
+        self.assertLess(abs(at["4"] - at["13"]), 14.1)
+
+
+class Halves(unittest.TestCase):
+    """The halves of a crossover share one number; what each is joined to tells them apart."""
+
+    def graphs(self):
+        g = made_up(RUNGS)
+        g["nodes"]["2"]["label"] = "1"
+        for e in g["edges"]:
+            if {e["u"], e["v"]} == {"1", "e0"}:
+                e["names"] = ["East Lead"]
+        return {"upper": made_up(UPPER), "lower": g}
+
+    def test_by_the_switch_or_the_track_it_is_joined_to(self):
+        for label, n in (("1@3", "1"), ("1@East Lead", "1"), ("1@east lead", "1"), ("1@4", "2")):
+            s = lined({label: "13"}, graphs=self.graphs())
+            self.assertEqual([a[:2] for a in band_of(s, "Lower")["aligned"]], [(n, label)])
+            self.assertEqual(s.faults()["Lower level"], [])
+            s = drawn(self.graphs(), {"upper": {"align_column": {"13": label}}})
+            self.assertEqual(band_of(s, "Upper")["aligned"][0][3:], (n, label))
+            self.assertEqual(s.faults()["Upper level"], [])
+
+    def test_the_number_alone_stops_and_the_message_says_how(self):
+        with self.assertRaisesRegex(align.AlignError, "2 switches of Lower level have the number 1 .* as 1@3 or 1@4"):
+            lined({"1": "13"}, graphs=self.graphs())
+
+    def test_what_names_none_or_reads_two_ways(self):
+        for label in ("1@99", "1@West Lead", "9@3"):
+            with self.assertRaisesRegex(align.AlignError, f"names switch {label}, which this input does not have"):
+                lined({label: "13"}, graphs=self.graphs())
+        g = self.graphs()
+        for e in g["lower"]["edges"]:
+            if {e["u"], e["v"]} == {"2", "e1"}:
+                e["names"] = ["3"]
+        with self.assertRaisesRegex(align.AlignError, "1@3 reads two ways"):
+            lined({"1@3": "13"}, graphs=g)
 
 
 class OtherBand(unittest.TestCase):
@@ -176,6 +279,10 @@ class OtherBand(unittest.TestCase):
                 d["label"] = n
         with mock.patch.object(layout, "layout", fail_the_second):
             log = drawn({"fx": g, "upper": made_up(UPPER)}, page={"align_column": {"13": "b10", "b20": "12"}}).log
+            lost = next(line for line in log if ": not drawn, " in line).split(": not drawn, ")[0]
+            for band in (lost, lost.split()[0]):
+                again = drawn({"fx": g, "upper": made_up(UPPER)}, page={"align_column": {"13": {"switch": "b10", "band": band}}}).log
+                self.assertIn("align_column: switch 13 is not lined up with switch b10, which is on a piece that was not drawn", again)
         self.assertIn("align_column: switch 13 is not lined up with switch b10, which is on a piece that was not drawn", log)
         self.assertTrue(any("its align_column for switch b20 is not applied" in line for line in log), log)
 
@@ -219,6 +326,14 @@ class ThePage(unittest.TestCase):
             self.assertEqual(len(s.faults()["Lower level"]), int(off[1] > 0.1))
             n += off[1] > 0.1
         self.assertTrue(n)
+
+    def test_the_log_counts_the_columns_as_they_are_drawn(self):
+        for page in ({"equal_width": True}, {"band_cell": {"Lower": 40}}):
+            s = lined({"20": "12"}, dict(page, band_shift={"Lower": 9}))
+            title, band, opts = next(b for b in s.bands if b[0].startswith("Lower"))
+            cell = draw.page_places(s.bands, dict(sheet.DEFAULTS, **page))[[t for t, *_ in s.bands].index(title)][1]
+            self.assertIn(f"align_column: {title} is drawn {abs(band['nudge']) / cell:.2g} of a column further "
+                          f"{'right' if band['nudge'] > 0 else 'left'} on the page for it", s.log)
 
     def test_station_bars_follow(self):
         prefs = {"stations": {"Yard": ["20"]}}
@@ -340,10 +455,10 @@ class Stops(unittest.TestCase):
     def test_one_that_stays_as_far_off_however_far_it_slides(self):
         page = {"band_align": {"Upper": "right", "Lower": "right"}}
         with self.assertRaisesRegex(align.AlignError, r"align_column for switch 20: it cannot be brought in line with switch 12 "
-                                                      r"of Upper level: however far it slides it stays 7 "
-                                                      r"columns off.* try band_shift {\"Lower\": 196}"):
+                                                      r"of Upper level: however far it slides it stays 1 "
+                                                      r"column off.* try band_shift {\"Lower\": 28}"):
             lined({"20": "12"}, page)
-        s = lined({"20": "12"}, dict(page, band_shift={"Lower": 196}))      # what the message suggests: seven columns
+        s = lined({"20": "12"}, dict(page, band_shift={"Lower": 28}))      # what the message suggests
         at = spots(s)
         self.assertAlmostEqual(at["20"], at["12"], delta=0.1)
 

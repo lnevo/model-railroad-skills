@@ -2,13 +2,17 @@
 
     "align_column": {"20": "5"}                                 # switch 20 straight above or below switch 5
     "align_column": {"20": {"switch": "5", "band": "Upper"}}    # the 5 of that band, where several bands have one
+    "align_column": {"20@30": "5"}                              # of the two 20s of a crossover, the one a track joins to 30
 
 The switch named by the key moves, the one in the value does not. It slides along its run as `column_offset` slides one
-by a number (along.py), as many columns as put it nearest the other's place on the page: what hangs off it goes along,
-what is in its way is pushed only as far as it must go, no row changes and the order along each row stays. Bands start
-at different places on the page (each is centred, say), so what is left, half a column as a rule and never more than
-one, is made up by drawing the whole band that much further left or right (its "nudge"). The place on the page counts `band_align`, `band_shift`,
-`band_cell`, `equal_width` and `rotate_bands`, and the bands' widths as the slides leave them.
+by a number (along.py), as many columns as put it nearest the other's place on the page, and what hangs off it goes
+along: a switch that hangs off another aligned one, or off one that `column_offset` moves, moves by both. Everything else
+stays where it is as far as it can. What is in the way is pushed only as far as it must go, tracks ahead being drawn
+shorter first, and switches that stood in one column are kept in one where there is room; the band gets wider only when
+that is not enough. No row changes and the order along each row stays. Bands start at different places on the page (each
+is centred, say), so what is left, half a column as a rule and never more than one, is made up by drawing the whole band
+that much further left or right (its "nudge"). The place on the page counts `band_align`, `band_shift`, `band_cell`,
+`equal_width` and `rotate_bands`, and the bands' widths as the slides leave them.
 
 It is applied once every band is laid out, so on the drawing that `mirror`, `switch_side` and `row_offset` left, and
 before mileposts, numbers, names, station bars and the fault report. `column_offset` is worked out again together with
@@ -20,11 +24,16 @@ column. Page folding cuts a band into rows that each start at the left, so a pai
 rule. What the finished page shows is measured (on_page), and each pair that is not in line is reported as a fault, not
 refused.
 """
+import math
+
 from . import along
+from .columns import refs, strand_names
 from .core import SchematicError
 from .offsets import switches_named
 
 IDLE = 8                # how many times the bands are gone over with no switch nearer its place before that is given up
+WIDEST = 200            # columns: a band is not made wider than by this,
+APART = 30              # nor than by this only to part two switches
 NEAR = 0.1              # drawing units: closer than the page can show, as it is written with one decimal
 
 
@@ -61,9 +70,34 @@ def read(opts):
     return out
 
 
-def on_band(nodes, opts):
-    """The `align_column` keys that name a switch of `nodes`, in label order."""
-    return [label for label in sorted(read(opts)) if switches_named(nodes, label)]
+def named(g, label):
+    """The switches of `g`, an input's graph or a laid out band, that `label` names: as offsets.switches_named, or, as the
+    plan overrides name one (edits.by_label), "35@39", the 35 that a track joins to switch 39, or "35@East Lead", the 35
+    that a track of that name leaves: the halves of a crossover share one number."""
+    nodes = g["nodes"]
+    hits = switches_named(nodes, label)
+    if hits or "@" not in label:
+        return hits
+    number, other = label.split("@", 1)
+    mine, near = switches_named(nodes, number), {n for n, d in nodes.items() if d["kind"] != "end" and other in refs(nodes, n)}
+    by_track = [n for n in mine if any(n in ends and other.upper() in names for ends, names in tracks(g))]
+    by_other = [n for n in mine if any(n in ends and near & (set(ends) - {n}) for ends, _ in tracks(g))]
+    if by_track and by_other and set(by_track) != set(by_other):
+        raise AlignError(f"align_column: {label} reads two ways: {other} is a track name and a switch joined to {number}, and "
+                         "they answer different switches; name the switch another way")
+    return by_track or by_other
+
+
+def tracks(g):
+    """[((switch or end, switch or end), its names in capitals)] of a graph or a band."""
+    if "strands" in g:
+        return [(tuple(s["ends"]), strand_names(s)) for s in g["strands"].values()]
+    return [((e["u"], e["v"]), {name.upper() for name in e["names"]}) for e in g["edges"]]
+
+
+def on_band(g, opts):
+    """The `align_column` keys that name a switch of `g` (a graph or a band), in label order."""
+    return [label for label in sorted(read(opts)) if named(g, label)]
 
 
 def check(prepared, optlist, names):
@@ -76,7 +110,7 @@ def check(prepared, optlist, names):
         slid = {n: k for k in along.read(opts) for n in switches_named(g["nodes"], k)}
         for label, (to, _) in read(opts).items():
             given.setdefault(label, name)
-            for n in switches_named(g["nodes"], label):
+            for n in named(g, label):
                 found.add(label)
                 if seen.setdefault(n, label) != label:
                     raise AlignError(f"{name}: align_column names switch {label} and switch {seen[n]}, which are the same "
@@ -84,7 +118,7 @@ def check(prepared, optlist, names):
                 if n in slid:
                     raise AlignError(f"{name}: align_column and column_offset both say where switch {label} goes along "
                                      "its run: keep one")
-            if not any(switches_named(other["nodes"], to) for other in prepared):
+            if not any(named(other, to) for other in prepared):
                 raise AlignError(f"{name}: align_column for switch {label} names switch {to}, which no input of the sheet "
                                  "has (a switch number, as drawn; a double crossover cannot be named)")
     for label, name in given.items():
@@ -95,36 +129,44 @@ def check(prepared, optlist, names):
 
 def one_of(band, title, label, what):
     """The one switch of a band that `label` names."""
-    hits = switches_named(band["nodes"], label)
+    hits = named(band, label)
     if len(hits) > 1:
+        ways = []
+        for n in hits:              # how each could be named: by a switch that only it is joined to
+            near = sorted({str(band["nodes"][m].get("label") or "") for ends, _ in tracks(band) if n in ends for m in ends
+                           if m not in hits and band["nodes"][m]["kind"] == "switch"} - {""})
+            ways += [way for way in (f"{label}@{other}" for other in near) if named(band, way) == [n]][:1]
         raise AlignError(f"{what}: {len(hits)} switches of {title} have the number {label} (the halves of a crossover "
-                         "share one); it cannot say which (a plan part number can)")
+                         "share one); say which by a switch or a named track it is joined to, as "
+                         + (" or ".join(ways) or f"{label}@39 or {label}@East Lead"))
     return hits[0]
 
 
-def resolve(bands, log):
+def resolve(bands, log, undrawn=()):
     """{(band index, switch): (label, (band index, switch) to line it up with, its label)} for `bands`, [(title, band,
-    options)] of the whole sheet. A pair whose second switch is on a piece that was not drawn is left out, and `log`, a
-    function of (band index, text), told."""
+    options)] of the whole sheet. A pair whose second switch is on a piece that was not drawn (`undrawn`: their titles)
+    is left out, and `log`, a function of (band index, text), told."""
     out, titles = {}, [t for t, *_ in bands]
+    called = lambda title, on: on is None or on in (title, (title.split() or [""])[0])
     for i, (title, band, opts) in enumerate(bands):
         for label, (to, on) in sorted(read(opts).items()):
-            if not switches_named(band["nodes"], label):
+            if not named(band, label):
                 continue
             who = f"align_column for switch {label}"
             n = one_of(band, title, label, who)
-            there = [j for j in range(len(bands)) if on is None or on in (titles[j], (titles[j].split() or [""])[0])]
-            if not there:
+            there = [j for j in range(len(bands)) if called(titles[j], on)]
+            lost = on is not None and any(called(t, on) for t in undrawn)
+            if not there and not lost:
                 raise AlignError(f"{who}: there is no band {on} to find switch {to} on (bands: {', '.join(titles)})")
-            hits = [j for j in there if switches_named(bands[j][1]["nodes"], to)]
+            hits = [j for j in there if named(bands[j][1], to)]
             others = [j for j in hits if j != i]
             if not others and hits:
-                if any(switches_named(b["nodes"], label) for j, (_, b, o) in enumerate(bands) if j != i and label in read(o)):
+                if any(named(b, label) for j, (_, b, o) in enumerate(bands) if j != i and label in read(o)):
                     continue            # the key is for the switch of that number on another band
                 raise AlignError(f"{who}: switch {to} is on the same band, {title}; name a switch of another band (within "
                                  "a band, column_offset moves a switch along)")
             if not others:
-                if on is not None and any(switches_named(b["nodes"], to) for _, b, _ in bands):
+                if on is not None and not lost and any(named(b, to) for _, b, _ in bands):
                     raise AlignError(f"{who}: {on} has no switch {to}")
                 log(i, f"align_column: switch {label} is not lined up with switch {to}, which is on a piece that was not drawn")
                 continue
@@ -152,15 +194,20 @@ class Slide:
         self.pairs = {n: pair for (k, n), pair in sorted(pairs.items(), key=lambda t: (t[0][0], t[1][0])) if k == i}
         self.stash = s = band["sliding"]
         self.before = b = s["before"]
+        self.x, self.base = band["x"], along.apply(
+            b["R"], b["nodes"], b["strands"], b["x"], b["need"], s["enclosed"],
+            [w for w in s["wanted"] if w[2] not in along.ENDS], opts, [])       # what the numbers of `column_offset` give
         self.by = dict.fromkeys(self.pairs, 0)
-        # what else moves each switch: the numbers of the parts it belongs to
+        self.hold = dict(labels=[p[0] for p in self.pairs.values()], cell=opts["cell"], grow=(0, 0), free=frozenset())
+        self.placed = False             # the switches have not been put anywhere yet
+        self.short, self.idle, self.first, self.lean = None, 0, None, 0
         parts = {}
         for n, label in [(n, p[0]) for n, p in self.pairs.items()] + [(n, label) for n, label, *_ in s["wanted"]]:
             try:
                 parts[n] = along.moving(b["R"], b["nodes"], b["strands"], n, label)[0]
             except along.ColumnOffsetError as e:
                 raise self.error(e, [n]) from None
-        self.fixed = {n: sum(by for m, _, by, _ in s["wanted"] if by not in along.ENDS and n in parts[m]) for n in self.pairs}
+        # the other switches it hangs off, which move it too
         self.over = {n: [m for m in self.pairs if m != n and n in parts[m]] for n in self.pairs}
         self.ends = dict.fromkeys(self.pairs, 0)            # what the switches sent to an end move each by
 
@@ -169,33 +216,78 @@ class Slide:
                             if n in self.pairs)
         return AlignError(f"align_column for {text or ' and '.join(f'switch {p[0]}' for p in self.pairs.values())}: {e}")
 
-    def go(self, x, by):
-        """Take the switches of this band `by` ({switch: columns}) further along than they stand in the columns `x`."""
+    def go(self, x, by, cell):
+        """The columns with the switches of this band `by` ({switch: columns}) further along than they stand in the columns
+        `x`, a column being drawn `cell` wide. along.NoRoom when they do not fit (widen says what to do then)."""
+        self.hold = dict(self.hold, cell=cell)
         for _ in self.pairs:            # a switch may hang off another of them, and that one off a third
             for n in self.pairs:
-                self.by[n] = (x[n] + by[n] - self.before["x"][n] - self.fixed[n] - self.ends[n]
+                self.by[n] = (x[n] + by[n] - self.base[n] - self.ends[n]
                               - sum(self.by[m] for m in self.over[n]))
-        out = self.slid(lambda *a: along.apply(self.before["R"], self.before["nodes"], self.before["strands"],
-                                               self.before["x"], self.before["need"], self.stash["enclosed"], a[0],
-                                               self.opts, [], a[1]))
+        out = self.slid(lambda wanted: along.apply(self.before["R"], self.before["nodes"], self.before["strands"],
+                                                   self.before["x"], self.before["need"], self.stash["enclosed"], wanted,
+                                                   self.opts, [], self.hold))
         for n in self.pairs:
-            self.ends[n] = out[n] - self.before["x"][n] - self.fixed[n] - self.by[n] - sum(self.by[m] for m in self.over[n])
+            self.ends[n] = out[n] - self.base[n] - self.by[n] - sum(self.by[m] for m in self.over[n])
+        self.placed = True
         return out
 
     def slid(self, how):
-        labels = [p[0] for p in self.pairs.values()]
-        wanted = self.stash["wanted"] + [(n, p[0], self.by[n], False) for n, p in self.pairs.items()]
         try:
-            return how(wanted, labels)
+            return how(self.stash["wanted"] + [(n, p[0], self.by[n], False) for n, p in self.pairs.items()])
+        except along.NoRoom:
+            raise
         except along.ColumnOffsetError as e:
             raise self.error(e, list(self.pairs)) from None
+
+    def widen(self, e, want, stretched):
+        """After along.NoRoom `e`: let the band's edge go as much further as is short, or what stands at an edge leave it,
+        and give the columns the band then has, an outline to measure it by. None when that brings the switches no nearer.
+        `want`: where the first switch should stand, not rounded to a column. `stretched`: the columns get narrower as
+        the band gets wider, so that can also part two switches."""
+        (left, right), at = self.hold["grow"], e.fixed
+        low, high = at[along.LEFT], at[along.RIGHT]
+        if at.get(e.right) == high:
+            way, right = 1, right + e.short
+        elif at.get(e.left) == low:
+            way, left = -1, left + e.short
+        elif e.right in at or e.left in at:         # it has to come away from the edge it stands at
+            self.hold = dict(self.hold, free=self.hold["free"] | {e.right if e.right in at else e.left})
+            return self.outline()
+        elif stretched:
+            if left + right >= APART:
+                raise self.error(e, list(self.pairs)) from None
+            self.hold = dict(self.hold, grow=(left, right + 1))
+            return self.outline()
+        else:
+            raise self.error(e, list(self.pairs)) from None
+        self.first = self.first or (way, e.short)
+        short = way * (want - self.x[next(iter(self.pairs))]) - (right if way > 0 else left)     # not rounded
+        if self.short is None or short < self.short - 1e-6:
+            self.short, self.idle = short, 0
+        else:
+            self.idle += 1
+        if self.idle >= IDLE or left + right > WIDEST:
+            return None
+        self.hold = dict(self.hold, grow=(left, right))
+        return self.outline()
+
+    def again(self, lean):
+        """Start over, the switches to stand `lean` columns short of their place, which a shift of the band makes up."""
+        self.hold = dict(self.hold, grow=(0, 0), free=frozenset())
+        self.short, self.idle, self.lean = None, 0, lean
+        return self.x
+
+    def outline(self):
+        low, high, (left, right) = min(self.x.values()), max(self.x.values()), self.hold["grow"]
+        return {n: c - left if c == low else c + right if c == high else c for n, c in self.x.items()}
 
     def finish(self, band, nudge):
         """(the band as it is drawn, its warnings)."""
         from . import layout            # layout imports this module
         s, notes = self.stash, []
-        out = self.slid(lambda wanted, labels: layout.slide_along(
-            s["before"], s["g"], self.opts, notes, wanted, s["order"], s["enclosed"], s["crowd"], labels))
+        out = self.slid(lambda wanted: layout.slide_along(
+            s["before"], s["g"], self.opts, notes, wanted, s["order"], s["enclosed"], s["crowd"], self.hold))
         band = {k: v for k, v in band.items() if k not in ("sliding", "crowded")}
         band.update({k: out[k] for k in ("x", "crowded") if k in out})
         if nudge:
@@ -212,11 +304,16 @@ def order_of(slides, pairs):
     return out
 
 
+def whole(columns):
+    """The nearest whole number of columns; of two as near, the smaller move, so that bands lined up both ways settle."""
+    return int(math.copysign(max(0, math.ceil(abs(columns) - 0.5 - 1e-6)), columns))
+
+
 def settle(bands, slides, pairs, page):
     """Find how far each switch of the bands `slides` goes (left in Slide.by) and how far each band is shifted on the
-    page (returned, {band index: drawing units}) for the switches to stand where they should. The bands are gone over in
-    turn, again and again, since a slide can widen a band, which moves the others. AlignError when a switch stays more
-    than half a column off."""
+    page (returned, {band index: (drawing units, how wide a column is drawn)}) for the switches to stand where they
+    should. The bands are gone over in turn, again and again, since a slide can widen a band, which moves the others.
+    AlignError when a switch stays more than half a column off."""
     from . import draw
     now = {i: (b["x"], 0) for i, (_, b, _) in enumerate(bands)}
 
@@ -232,42 +329,62 @@ def settle(bands, slides, pairs, page):
         at = places()
         return max(abs(off(at, i, n) / at[i][1]) for i, n in pairs)
 
-    best, idle = None, 0
-    while idle < IDLE:
-        moved = False
-        for s in slides:
+    def far(i, n, columns, by):
+        """The error for a switch that stays `columns` off; a `by` further shift of the band on the page would mend it."""
+        label, (j, _), to = pairs[i, n]
+        key = draw.band_key(bands[i][0])
+        return AlignError(f"align_column for switch {label}: it cannot be brought in line with switch {to} of {bands[j][0]}: "
+                          f"however far it slides it stays {columns:.2g} column{'s' * (columns != 1)} off, since switch {to}, "
+                          f"or the place of {bands[i][0]} on the page, moves as much (another align_column key, band_align or "
+                          "equal_width can do that); line up the other switch instead, or try band_shift "
+                          f"{{\"{key}\": {page.get('band_shift', {}).get(key, 0) + by:.0f}}}")
+
+    def put(s):
+        """Put the switches of one band where they should stand, the other bands being as they are; whether that moved
+        anything."""
+        while True:
             at, (x, nudge) = places(), now[s.i]
             cell, by, shift = at[s.i][1], {}, None
             for n in s.pairs:
                 gap = off(at, s.i, n) - nudge           # were the band not shifted
-                if shift is None:                       # the first switch says how far the band is shifted
-                    shift = round(gap / cell) * cell - gap
+                if shift is None:
+                    first = gap                         # the first switch says how far the band is shifted
+                    shift = (whole(gap / cell) + s.lean) * cell - gap
                     shift = 0 if abs(shift) < 1e-6 else shift
-                by[n] = -round((gap + shift) / cell)
-            if any(by.values()) or abs(shift - nudge) > 1e-6:
-                now[s.i], moved = (s.go(x, by) if any(by.values()) else x, shift), True
+                by[n] = -whole((gap + shift) / cell)
+            if abs(shift) > abs(cell) + 1e-6:
+                raise far(s.i, next(iter(s.pairs)), 1, s.lean * cell)
+            if s.placed and not any(by.values()):
+                now[s.i] = (x, shift)
+                return abs(shift - nudge) > 1e-6
+            try:
+                now[s.i] = (s.go(x, by, abs(cell)), shift)
+                return True
+            except along.NoRoom as e:
+                x = s.widen(e, x[next(iter(s.pairs))] - first / cell, page.get("equal_width"))
+                if x is None:
+                    way, short = s.first
+                    if s.lean or short > 1:
+                        raise far(s.i, next(iter(s.pairs)), short, way * short * cell) from None
+                    x = s.again(way)
+                now[s.i], s.placed = (x, nudge), False
+
+    best, idle = None, 0
+    while idle < IDLE:
+        moved = any([put(s) for s in slides])
         score, idle = worst(), idle + 1
         if best is None or score < best[0] - 1e-6:
-            best, idle = (score, dict(now), [dict(s.by) for s in slides]), 0
+            best, idle = (score, dict(now), [(dict(s.by), s.hold) for s in slides]), 0
         if not moved:
             break
-    now = best[1]
-    for s, by in zip(slides, best[2]):
-        s.by = by
-        if best[0] <= 1 + 1e-6:         # the last column, where a slide takes the whole band along: shift the band by it
-            shift = now[s.i][1] - off(places(), s.i, next(iter(s.pairs)))
-            now[s.i] = (now[s.i][0], 0 if abs(shift) < 1e-6 else shift)
-    if worst() > 0.5 + 1e-6:
-        at = places()
+    score, now, states = best
+    for s, state in zip(slides, states):
+        s.by, s.hold = state
+    at = places()
+    if score > 0.5 + 1e-6:
         i, n = max(sorted(pairs), key=lambda k: abs(off(at, *k) / at[k[0]][1]))
-        label, (j, _), to = pairs[i, n]
-        key = draw.band_key(bands[i][0])
-        raise AlignError(f"align_column for switch {label}: it cannot be brought in line with switch {to} of {bands[j][0]}: "
-                         f"however far it slides it stays {abs(off(at, i, n) / at[i][1]):.2g} columns off, since switch {to}, "
-                         f"or the place of {bands[i][0]} on the page, moves as much (another align_column key, band_align or "
-                         "equal_width can do that); line up the other switch instead, or try band_shift "
-                         f"{{\"{key}\": {page.get('band_shift', {}).get(key, 0) - off(at, i, n):.0f}}}")
-    return {s.i: now[s.i][1] for s in slides}
+        raise far(i, n, abs(off(at, i, n) / at[i][1]), -off(at, i, n))
+    return {s.i: (now[s.i][1], abs(at[s.i][1])) for s in slides}
 
 
 def apply(per, optlist, logs):
@@ -276,29 +393,31 @@ def apply(per, optlist, logs):
     all); neither is changed. The last options are the page's. AlignError when a value cannot be had."""
     bands = [b for bands_ in per for b in bands_]
     logs, notes = [list(lines) for lines in logs], []
-    if not any(on_band(b["nodes"], o) for _, b, o in bands):
+    if not any(on_band(b, o) for _, b, o in bands):
         return per, logs
     of = [k for k, bands_ in enumerate(per) for _ in bands_]
     log_of = lambda i: logs[min(of[i], len(logs) - 1)]
-    pairs = resolve(bands, lambda i, text: notes.append((i, text)))
+    undrawn = [line.split(": not drawn, ")[0] for lines in logs for line in lines if ": not drawn, " in line]
+    pairs = resolve(bands, lambda i, text: notes.append((i, text)), undrawn)
     slides = order_of({i: Slide(i, *bands[i], pairs) for i in sorted({i for i, _ in pairs})}, pairs)
     nudges = settle(bands, slides, pairs, optlist[-1]) if slides else {}
     out = [(t, {k: v for k, v in b.items() if k != "sliding"}, o) for t, b, o in bands]
     for s in slides:
         title, band, opts = bands[s.i]
-        new, warnings = s.finish(band, nudges[s.i])
+        nudge, cell = nudges[s.i]
+        new, warnings = s.finish(band, nudge)
         new["aligned"] = [(n, label, bands[j][0], m, to) for n, (label, (j, m), to) in s.pairs.items()]
         lines = log_of(s.i)
         lines[lines.index(layout_line(title, band))] = layout_line(title, new, warnings)
-        cell = opts.get("band_cell", {}).get((title.split() or [""])[0], opts["cell"])
         for n, (label, (j, _), to) in s.pairs.items():
             by = new["x"][n] - band["x"][n]
             notes.append((s.i, f"align_column: switch {label} is drawn " + (
                 f"{abs(by):g} column{'s' * (abs(by) != 1)} further {'right' if by > 0 else 'left'} along {title}" if by else
                 f"where it was along {title}") + f", to line up with switch {to} of {bands[j][0]}"))
-        if nudges[s.i]:
-            notes.append((s.i, f"align_column: {title} is drawn {abs(nudges[s.i]) / cell:.2g} of a column further "
-                               f"{'right' if nudges[s.i] > 0 else 'left'} on the page for it"))
+        if nudge:
+            notes.append((s.i, f"align_column: {title} is drawn "
+                               f"{f'{abs(nudge) / cell:.2g} of a' if abs(nudge) < 0.995 * cell else 'a'} column further "
+                               f"{'right' if nudge > 0 else 'left'} on the page for it"))
         out[s.i] = (title, new, opts)
     for i, text in notes:
         log_of(i).append(text)

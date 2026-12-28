@@ -93,7 +93,7 @@ def layout(g, opts, warnings):
                              "orientations tried")
     warnings.extend(best[2])
     band = mirror_parts(best[1], g, opts, warnings)
-    slid, later = along.resolve(band["nodes"], opts), align.on_band(band["nodes"], opts)
+    slid, later = along.resolve(band["nodes"], opts), align.on_band(band, opts)
     if not slid and not later:
         return turn_and_move(band, g, opts, warnings)
     order, enclosed = band["placing"][:2]
@@ -115,7 +115,7 @@ def summary(title, band, warnings):
             + (f"; {len(warnings)} warnings {warnings}" if warnings else ""))
 
 
-def slide_along(band, g, opts, warnings, wanted, order, enclosed, crowd, aligned=()):
+def slide_along(band, g, opts, warnings, wanted, order, enclosed, crowd, aligned=None):
     """The finished drawing with each `column_offset` switch (`wanted`, along.resolve's result) moved along its run
     (along.apply). Only columns change, and only those of what moves. `order`, `enclosed`: as the search or the mirroring
     left them; `crowd`: the crowded pairs of the drawing without any key, which are not new. `aligned`: as along.apply
@@ -126,7 +126,7 @@ def slide_along(band, g, opts, warnings, wanted, order, enclosed, crowd, aligned
     out["x"] = x
     new = [f for f in crowded(out, order) if pair_of(f) not in crowd]
     if end_violations(out["nodes"], x, g, opts) > end_violations(band["nodes"], band["x"], g, opts):
-        keys = " and ".join(k for k, on in (("column_offset", len(wanted) > len(aligned)), ("align_column", aligned)) if on)
+        keys = " and ".join(k for k, on in (("column_offset", len(wanted) > len(aligned["labels"] if aligned else ())), ("align_column", aligned)) if on)
         warnings.append(f"{keys}: the moved part goes past an end that a preference places (the west end, or a "
                         "helix end's side)")
     return dict(out, crowded=new) if new else out
