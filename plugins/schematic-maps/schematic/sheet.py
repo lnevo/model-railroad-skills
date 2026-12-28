@@ -56,6 +56,7 @@ def mark_helix(g, opts):
     """Each helix switch named in layer 1 gets its longest track to a track end marked as the helix track."""
     N, side = g["nodes"], opts.get("helix_side", "west")
     each = isinstance(side, dict)       # a side for each helix track: helix_sides.mark writes them all
+    switches = helix_sides.switches(g, side) if each else {}        # read before the tracks take their helix names
     for ref, name in opts.get("helix", {}).items():
         sw = edits.by_label(g, ref)
         ends = [(e, e["v"] if e["u"] == sw else e["u"]) for e in g["edges"] if sw in (e["u"], e["v"])]
@@ -66,7 +67,7 @@ def mark_helix(g, opts):
         e["names"], e["main"] = [name], True
         N[end].update(sub="helix", to=opts.get("helix_to", ""), side=None if each else side)
     if each:
-        helix_sides.mark(g, side)
+        helix_sides.mark(g, side, switches)
     elif opts.get("helix_side"):       # helix ends made by an `end` edit take the level's helix side too
         for d in N.values():
             if d["kind"] == "end" and d.get("sub") == "helix" and not d.get("side"):

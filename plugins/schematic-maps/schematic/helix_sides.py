@@ -27,8 +27,21 @@ def called(g, m, names):
     return " from ".join(w for w in (track, f"switch {label}" if label else "") if w) or "a helix track with no name"
 
 
-def mark(g, sides):
-    """Write on each helix end of the graph the side the object `sides` gives it."""
+def switches(g, sides):
+    """{key: junction} for the keys of the object `sides` that name a junction of the graph as it stands. Taken before
+    `helix` names its tracks, so a key such as 1@East Lead means here what it means in `helix`."""
+    out = {}
+    for key in sides:
+        if not key.startswith("_"):
+            try:
+                out[key] = edits.by_label(g, key)
+            except SchematicError:              # a track's name, or a switch by its helix track's name: `mark` reads it
+                pass
+    return out
+
+
+def mark(g, sides, known):
+    """Write on each helix end of the graph the side the object `sides` gives it. `known` is what `switches` read."""
     ends = helix_ends(g)
     given = {}                                  # helix end -> (side, the key that gives it)
     for key, side in sides.items():
@@ -38,7 +51,7 @@ def mark(g, sides):
             raise SchematicError(f"helix_side for {key} must be west or east, not {side!r}")
         why = ""
         try:
-            node = edits.by_label(g, key)
+            node = known[key] if key in known else edits.by_label(g, key)
         except SchematicError as e:
             node, why = None, f"; {e}"
         by_switch = {n for n, m, _ in ends if m == node}
@@ -51,7 +64,7 @@ def mark(g, sides):
             have = ", ".join(sorted({called(g, m, names) for _, m, names in ends})) or "none"
             raise SchematicError(f"helix_side names {key}, which is neither a helix track nor a switch that one leaves "
                                  f"(helix tracks: {have}{why})")
-        for n in hits:
+        for n in sorted(hits):
             old, by = given.setdefault(n, (side, key))
             if old != side:
                 raise SchematicError(f"helix_side gives one helix track two sides: {old} as {by} and {side} as {key}")

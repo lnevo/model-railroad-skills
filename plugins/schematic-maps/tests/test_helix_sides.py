@@ -41,6 +41,18 @@ class HelixSides(unittest.TestCase):
             got = ends(bands(two=False, helix_side={"1": lower, "22": upper}))
             self.assertEqual(got, {("Lower level", "Summit"): lower, ("Upper level", "Summit"): upper})
 
+    def test_a_switch_is_named_as_in_helix(self):
+        """By its number, or at a track by the name the plan gives it or the one `helix` gives it."""
+        g = copy.deepcopy(helpers.graph())
+        track = next(e for e in g["edges"] if "END:W" in (e["u"], e["v"]))
+        track["names"] = ["East Lead"]
+        for key in ("1", "1@East Lead", "1@Summit"):
+            with self.subTest(key=key):
+                helix = {"1@East Lead": "Summit", "22": "Summit"}
+                o = options(two=False, helix=helix, helix_side={key: "east", "22": "west"})
+                self.assertEqual(ends(sheet.build_bands([(g, "example")], [o], [])),
+                                 {("Lower level", "Summit"): "east", ("Upper level", "Summit"): "west"})
+
     def test_two_helix_tracks_of_one_band_end_at_its_two_ends(self):
         for summit, annex in (("west", "east"), ("east", "west")):
             log = []
