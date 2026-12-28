@@ -295,6 +295,21 @@ class AcrossPieces(unittest.TestCase):
                                        r"switch 20: with the part moved out the columns cannot be placed"):
             built(g, {"row_offset": {"20": 1}})
 
+    def test_a_smaller_piece_that_cannot_be_drawn_names_the_preference_it_takes_with_it(self):
+        from unittest import mock
+        real = layout.layout
+
+        def fail_the_second(g, opts, w):
+            if "b10" in g["nodes"]:
+                raise SchematicError("no drawing found")
+            return real(g, opts, w)
+
+        g = two_pieces()
+        g["nodes"]["20"]["label"] = "19"
+        with mock.patch.object(layout, "layout", fail_the_second):
+            log = built(g, {"row_offset": {"20": 1}}).log
+        self.assertIn("Fx level, piece 2: not drawn, no drawing found; its row_offset for switch 20 is not applied", log)
+
 
 class Moving(unittest.TestCase):
     """offsets.apply on made-up rows."""

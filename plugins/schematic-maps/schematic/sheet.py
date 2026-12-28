@@ -133,7 +133,9 @@ def build_input(graph, name, opts, tracks, log, milepost=None, prepared=None):
             if not sub.get("piece") or isinstance(e, offsets.RowOffsetError):   # the largest piece (or the only one)
                 raise                       # must draw, and a piece is never dropped because of a `row_offset`; a smaller
                 #                             piece that cannot be laid out is said in the log, and the other pieces draw
-            log.append(f"{title}: not drawn, {e}")
+            lost = offsets.on_band(sub["nodes"], opts)      # a preference that goes undrawn with the piece: say so
+            log.append(f"{title}: not drawn, {e}" + (f"; its row_offset for switch {', '.join(lost)} is not applied"
+                                                     if lost else ""))
             skipped |= {str(d.get("label")) for d in sub["nodes"].values() if d["kind"] != "end" and d.get("label")}
             continue
         if milepost:

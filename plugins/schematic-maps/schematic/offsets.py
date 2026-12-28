@@ -90,6 +90,11 @@ def check_labels(nodes, opts, where):
                                      "same switch: keep one")
 
 
+def on_band(nodes, opts):
+    """The `row_offset` keys that name a switch of `nodes`, in label order."""
+    return [label for label in sorted(read(opts)) if switches_named(nodes, label)]
+
+
 def resolve(nodes, opts):
     """[(switch node, label, rows, from)] of the `row_offset` keys that name a switch of this band, by label order
     (`from` as read gives it). A label that names several switches of the band (the halves of a crossover share a
