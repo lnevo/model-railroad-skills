@@ -166,6 +166,20 @@ class Slid(unittest.TestCase):
         for name in ("20", "20*", "77"):
             self.assertEqual(where(solve(copy.deepcopy(g), column_offset={name: 2}))["20*"], want)
 
+    def test_the_two_tracks_of_a_siding_are_kept_apart(self):
+        spec = "1A-e0 300,1B-2C 900,1C-2B 800,2A-e1 300"        # each track slopes at one switch, at opposite ends
+        for hands in ((1, 1), (1, -1), (-1, 1), (-1, -1)):
+            g = made_up(spec)
+            g["nodes"]["1"]["hand"], g["nodes"]["2"]["hand"] = hands
+            base = solve(copy.deepcopy(g))
+            self.assertEqual(layout.check(base), [])
+            for value in ({"1": "right"}, {"2": "left"}, {"1": 3}, {"1": 9}, {"2": -9}):
+                out = solve(copy.deepcopy(g), column_offset=value)
+                self.check_drawn(base, out)
+                self.assertGreater(abs(where(out)["2"][0] - where(out)["1"][0]), 1, (hands, value))
+        _, log = logged(made_up(spec), column_offset={"1": "right"})
+        self.assertRegex(log[0], "where the two tracks between switch 1 and switch 2 would meet$")
+
     def test_min_cells_on_the_run_is_kept(self):
         prefs = dict(min_cells=[["3", "2", 5]])
         out = where(solve(runaround(), column_offset={"3": "right"}, **prefs))
@@ -190,6 +204,13 @@ class Several(unittest.TestCase):
         with self.assertRaisesRegex(along.ColumnOffsetError, "column_offset for switch 2 and switch 3: switch 2.* and "
                                                              "switch 3.* would be \\d+ columns? too near each other"):
             solve(made_up(MAIN), column_offset={"2": 20, "3": -20})
+
+
+    def test_two_halves_that_each_move_the_other_stop(self):
+        for value in ({"1": 2, "2": -2}, {"1": 2, "2": 2}, {"1": "right", "2": "right"}):
+            with self.assertRaisesRegex(along.ColumnOffsetError, "column_offset for switch 1 and switch 2: each moves the "
+                                                                 "other with it, so name only one of them"):
+                solve(crossover(), column_offset=value)
 
 
 class WithTheOthers(unittest.TestCase):

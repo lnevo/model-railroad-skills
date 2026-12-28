@@ -19,10 +19,12 @@ drawing those left. No row changes, and what lies on each row keeps its order fr
 drawing without faults gets none. One that has a fault keeps it, and may get another beside it: both are reported, not
 refused. The fault report, numbers, station bars and labels all see the result.
 
-Several numbers act together: a switch that hangs off another named one moves by both. The switches sent to an end go
+Several numbers act together: a switch that hangs off another named one moves by both. Two that each move the other (the
+halves of one crossover) cannot both be named. The switches sent to an end go
 after them, the one furthest along first, so two on one run end up side by side.
 """
 import collections
+import itertools
 import math
 
 from .columns import node_text, run_cells
@@ -160,9 +162,16 @@ def rules(R, nodes, strands, x, need, enclosed):
     return [(u, v, min(w, x[v] - x[u]), why) for u, v, w, why in out if u != v]
 
 
+def halves(a, b):
+    """The rows from `a` up to `b`, without `b`, and the places halfway between them."""
+    return [a + i / 2 for i in range(int(2 * (b - a)))]
+
+
 def row_order(R, nodes, strands, x, need):
     """Rules that keep every two things next to each other on a row in their order, a column apart (or as near as they
-    are): level runs, with room for a connector's circle, and the places where slopes and turnbacks pass the row."""
+    are): level runs, with room for a connector's circle, and the places where slopes and turnbacks pass the row. Halfway
+    between two rows counts as one, so two tracks that join the same two switches a row apart, one sloping at each end,
+    are not drawn as one line."""
     nrow, srow = R["nrow"], R["srow"]
     circle = lambda n: 1 if nodes[n].get("sub") in ("link", "helix") else 0
     at, turns = collections.defaultdict(list), collections.defaultdict(list)    # row: [(left node, + columns, right node, + columns, id)]
@@ -170,14 +179,14 @@ def row_order(R, nodes, strands, x, need):
         u, v = s["src"][0], s["dst"][0]
         if sid in R["diag"]:
             down = nrow[v] - nrow[u]
-            for i in range(abs(down) + 1):
+            for i in halves(0, abs(down)) + [abs(down)]:
                 off = i * (x[v] - x[u]) / abs(down) if down else 0
                 at[nrow[u] + (i if down > 0 else -i)].append((u, off, u, off, sid))
             continue
         su, sv, _ = need[sid]
         r = srow[sid]
         for n, k, way in ((u, su, 1), (v, sv, -1)):
-            for i in range(k):                                                  # the slope at that end, a point a row
+            for i in halves(0, k):                                              # the slope at that end
                 at[nrow[n] + (i if r > nrow[n] else -i)].append((n, way * i, n, way * i, sid))
         at[r].append((u, su - circle(u), v, circle(v) - sv, sid))
         for n in (u, v):
@@ -185,7 +194,7 @@ def row_order(R, nodes, strands, x, need):
                 turns[n].append(r)
     for t, (r1, r2) in ((t, sorted(rs)) for t, rs in turns.items() if len(rs) == 2):
         off = 0.5 if nodes[t]["kind"] == "turnR" else -0.5
-        for r in range(r1 + 1, r2):
+        for r in halves(r1, r2)[1:]:
             at[r].append((t, off, t, off, t))
     out = []
     for things in at.values():
@@ -259,15 +268,18 @@ def room(x, part, way, held):
 def apply(R, nodes, strands, x, need, enclosed, wanted, opts, warnings):
     """The columns `x` with each wanted switch (resolve's result) and what moves with it slid along. `enclosed`: the
     tracks inside each turnback, as the search left them. x is not changed. ColumnOffsetError when a switch has no run,
-    or two numbers cannot both be had."""
-    parts, others = {}, {}
+    two switches named each move the other, or two numbers cannot both be had."""
+    parts, partners = {}, {}
     for n, label, _ in wanted:
-        parts[label], halves = moving(R, nodes, strands, n, label)
-        others[label] = halves
-        if halves:
-            warnings.append(f"column_offset: {' and '.join(called(nodes, strands, h) for h in halves)} "
-                            f"move{'s' if len(halves) == 1 else ''} along with switch {label}: the track between them "
+        parts[label], partners[label] = moving(R, nodes, strands, n, label)
+        if partners[label]:
+            warnings.append(f"column_offset: {' and '.join(called(nodes, strands, h) for h in partners[label])} "
+                            f"move{'s' if len(partners[label]) == 1 else ''} along with switch {label}: the track between them "
                             "keeps its length")
+    for (n, one, _), (m, two, _) in itertools.combinations(wanted, 2):
+        if m in parts[one] and n in parts[two]:
+            raise ColumnOffsetError(f"column_offset for switch {one} and switch {two}: each moves the other with it, so "
+                                    "name only one of them")
     ladder, need = set(ladder_switches(nodes, opts, strands)), dict(need)
     for sid, s in strands.items():          # a track that a switch slides along need not show how long it is
         if sid not in R["diag"] and any((s["src"][0] in part) != (s["dst"][0] in part) for part in parts.values()):
@@ -281,7 +293,7 @@ def apply(R, nodes, strands, x, need, enclosed, wanted, opts, warnings):
                 new[k] += by
         new = cleared(new, way, held)
     pins = {k: x[k] + sum(by for label, by in counted if k in parts[label]) for n, label, by in wanted if by not in ENDS
-            for k in (n, *others[label])}
+            for k in (n, *partners[label])}
     new, clash = pushed(new, pins, held)    # and each switch named stands where the numbers put it
     if clash:
         a, b, short = clash
@@ -296,8 +308,13 @@ def apply(R, nodes, strands, x, need, enclosed, wanted, opts, warnings):
         if free is None:
             raise ColumnOffsetError(f"column_offset for switch {label}: nothing stops it going {side}, so its run has no "
                                     "end there; give a number")
-        stop = " and ".join(dict.fromkeys(track(nodes, strands, k) for k in why[3]))
-        stop = f"{stop} cannot be drawn shorter" if len(why[3]) == 1 else f"{stop} would meet"
+        names = list(dict.fromkeys(track(nodes, strands, k) for k in why[3]))
+        if len(why[3]) == 1:
+            stop = f"{names[0]} cannot be drawn shorter"
+        elif len(names) == 1:               # a siding: both its tracks join the same two switches
+            stop = f"{names[0].replace('the track', 'the two tracks', 1)} would meet"
+        else:
+            stop = f"{' and '.join(names)} would meet"
         for k in parts[label]:
             new[k] += way * free
         warnings.append(f"column_offset: switch {label} is drawn {free:g} column{'s' * (free != 1)} further {side}, where "
