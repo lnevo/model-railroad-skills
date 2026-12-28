@@ -73,12 +73,14 @@ class Rule(unittest.TestCase):
         (_, got), _ = made({}, ({"station_layers": {"match": "* - Mill", "name_after": " - "}}, g))
         self.assertEqual(got, {"Mill": ["1", "2", "3"]})
 
-    def test_a_station_over_two_inputs_is_one_definition_given_where_it_has_a_switch(self):
+    def test_a_station_over_two_inputs_holds_each_inputs_own_switches(self):
         rule = {"match": "Town*", "name_after": " - "}
-        other = dict(nodes={"d": node("9", "Town 1 - Mill"), "e": node("8", "Town 3 - Dock")}, edges=[])
-        (one, two), _ = made({"station_layers": rule}, ({"station_layers": rule}, other))
-        self.assertEqual(one, {"Mill": ["1", "2", "9"], "Quarry": ["3"]})
-        self.assertEqual(two, {"Mill": ["1", "2", "9"], "Dock": ["8"]})
+        other = dict(nodes={"d": node("3", "Town 1 - Mill"), "e": node("1", "Main")}, edges=[])
+        (one, two), log = made({"station_layers": rule, "station_side": {"Mill": "top"}},
+                               ({"station_layers": rule}, other))
+        self.assertEqual(one, {"Mill": ["1", "2"], "Quarry": ["3"]})        # not 3, which is a Quarry switch here
+        self.assertEqual(two, {"Mill": ["3"]})                              # nor 1, on the main there
+        self.assertIn("station Mill (layer Town 1 - Mill): switches 1, 2 (in0), 3 (in1)", log)
 
     def test_an_input_with_a_switch_of_the_same_number_does_not_get_the_station(self):
         other = dict(nodes={"d": node("1", "Yard"), "e": node("5", "Town 4 - Pier")}, edges=[])
@@ -150,13 +152,76 @@ class Overrides(unittest.TestCase):
         self.assertEqual(g["nodes"][x]["district"], "Elsewhere")
 
 
+class JoinedRun(unittest.TestCase):
+    def joined(self, *cm):
+        g = graph()
+        g["edges"] = [dict(edge("a", "b", "Short"), id="e0", up="B", vp="A", names=[], cm=cm[0]),
+                      dict(edge("b", "c", "Long"), id="e1", up="B", vp="A", names=[], cm=cm[1])]
+        edits.lift(g, "b", "A", "B")
+        (e,) = g["edges"]
+        return e["district"], e["cm"]
+
+    def test_a_run_joined_where_a_switch_was_takes_the_layer_of_its_longer_part(self):
+        self.assertEqual(self.joined(20.0, 300.0), ("Long", 320.0))
+        self.assertEqual(self.joined(300.0, 20.0), ("Short", 320.0))
+
+
 class MovedSwitch(unittest.TestCase):
     def test_the_panel_names_a_station_of_a_moved_switch(self):
         """A moved switch is labelled 11*, and so is it in a station made from its layer."""
         n = next(n for t, b, _ in helpers.build().bands for n, d in b["nodes"].items() if d.get("label") == "11")
         bands = [(t, b, dict(o, stations={"Yard": ["11*"]})) for t, b, o in helpers.relabelled(n, "11*")
                  if t.startswith("Lower")]
-        self.assertIn("YARD", [lb["text"] for lb in le.panel(bands).labels if lb["kind"] == "station"])
+        starred = le.panel(bands)
+        self.assertIn("YARD", [lb["text"] for lb in starred.labels if lb["kind"] == "station"])
+        plain = le.panel([(t, b, dict(o, stations={"Yard": ["11"]})) for t, b, o in bands])
+        self.assertEqual((starred.size, starred.labels), (plain.size, plain.labels))       # the same room kept for it
+
+
+def line(*layers):
+    """Switches T1, T2, ... in a row on these layers, their track on Main."""
+    nodes, edges_ = {}, []
+
+    def run(u, up, v, vp):
+        edges_.append(dict(edge(u, v, "Main"), id=f"e{len(edges_)}", up=up, vp=vp, names=[], cm=150.0, link=False,
+                           main=False, hidden=False))
+
+    def stop(key, x, y=0):
+        nodes[key] = dict(kind="end", sub="bumper", label="", xy=[x, y])
+        return key
+
+    for i, on in enumerate(layers):
+        nodes[f"S{i}"] = dict(node(f"T{i + 1}", on), hand=1, xy=[i * 300, 0], z=0,
+                              dirs={"A": [-1.0, 0.0], "B": [1.0, 0.0], "C": [1.0, 0.2]})
+    run("S0", "A", stop("W", -200), "E")
+    for i in range(len(layers)):
+        run(f"S{i}", "C", stop(f"c{i}", i * 300 + 200, 60), "E")
+        run(f"S{i}", "B", *((f"S{i + 1}", "A") if i + 1 < len(layers) else (stop("Z", 9999), "E")))
+    return dict(nodes=nodes, edges=edges_)
+
+
+class TwoInputs(unittest.TestCase):
+    """Two plans that use the same switch numbers, with one station on both."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        (Path(folder.name) / "sheet.preferences.json").write_text(json.dumps({"station_layers": "Mill"}))
+        self.s = sheet.build([(line("Mill", "Main", "Yard"), "a"), (line("Main", "Main", "Mill"), "b")], folder.name)
+        self.every = [o for _, _, o in self.s.bands]
+
+    def test_each_band_bars_its_own_switches(self):
+        self.assertEqual({t[0]: o["stations"] for t, _, o in self.s.bands},
+                         {"A": {"Mill": ["T1"]}, "B": {"Mill": ["T3"]}})
+
+    def test_detail_stops_on_it_and_a_cut_track_reads_its_own_bands_station(self):
+        picks = detail.selections(self.every)
+        self.assertEqual([(n, sorted(m)) for n, m in picks], [("Mill", ["T1", "T3"])])
+        with self.assertRaisesRegex(SchematicError, "on more than one band"):
+            detail.sheets(self.s.bands, picks)
+        for o in self.every:
+            own = o["stations"]["Mill"]
+            self.assertEqual(detail.owners(self.every, o), {own[0]: [("Mill", None)]})
 
 
 class Drawn(unittest.TestCase):

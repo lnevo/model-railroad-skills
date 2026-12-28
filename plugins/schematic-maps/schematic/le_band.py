@@ -746,7 +746,7 @@ class Band:
             for n in t["nodes"]:
                 by_label[(self.nodes[n].get("label") or "").rstrip("*")].append(t["at"][0])
         for name, e in stations.entries(self.opts).items():
-            xs = [x for sw in e["switches"] for x in by_label.get(str(sw), ())]
+            xs = [x for sw in e["switches"] for x in by_label.get(str(sw).rstrip("*"), ())]
             if not xs:
                 continue
             y = max(ys) + 2 * LABEL_SIZE if e["side"] == "bottom" else min(ys) - 3 * LABEL_SIZE - 8

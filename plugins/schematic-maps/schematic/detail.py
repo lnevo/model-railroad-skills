@@ -37,13 +37,16 @@ def find_band(bands, members):
     return title, band, opts
 
 
-def owners(all_opts):
+def owners(all_opts, here=None):
     """{switch label: [(station, tracks)]} over every station of every input, in listed order; `tracks` is the station's
-    own track list or None. Stations may overlap, so a switch can have several."""
+    own track list or None. Stations may overlap, so a switch can have several. With `here`, the options of the band a
+    sheet is cut from, a station another input made from its layers is left out: its numbers are that input's own."""
     stn.check(all_opts)
     out = {}
     for o in all_opts:
         for name, e in stn.entries(o).items():
+            if here is not None and o is not here and name in o.get(stn.MADE, ()):
+                continue
             for m in e["switches"]:
                 if name not in [n for n, _ in out.setdefault(m, [])]:
                     out[m].append((name, e["tracks"]))
@@ -235,9 +238,10 @@ def sheet_svg(bands, members, name, owner, page=None):
 
 
 def sheets(bands, picks):
-    """[(name, members, SVG)] for each pick; the station owners are worked out once."""
-    owner = owners([o for _, _, o in bands])
-    return [(name, members, sheet_svg(bands, members, name, owner)[0]) for name, members in picks]
+    """[(name, members, SVG)] for each pick."""
+    every = [o for _, _, o in bands]
+    return [(name, members, sheet_svg(bands, members, name, owners(every, find_band(bands, members)[2]))[0])
+            for name, members in picks]
 
 
 def selections(opts_list, stations=None, switches=None, name=None):
@@ -252,6 +256,9 @@ def selections(opts_list, stations=None, switches=None, name=None):
     for o in opts_list:
         for st, members in (stn.members(o) if key == "stations" else o.get(key, {})).items():
             members = [str(m) for m in members]
+            if key == "stations" and st in o.get(stn.MADE, ()):     # each input holds its own switches of it
+                known[st] = list(dict.fromkeys(known.get(st, []) + members))
+                continue
             if known.setdefault(st, members) != members:
                 raise SchematicError(f"{key} entry {st} is defined differently in two inputs")
     if switches:

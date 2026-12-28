@@ -18,6 +18,7 @@ from .core import JUNCTION, SchematicError
 
 SIDES = ("top", "bottom")
 LAYERS_KEY = "station_layers"
+MADE = "_layer_stations"       # an input's options: the names of the stations from_layers added to it
 
 
 def entries(opts):
@@ -56,10 +57,14 @@ def entries(opts):
 
 def check(all_opts):
     """Checks across every input's options: a `station_side` or `station_tracks` name must match a station in some
-    input, and a station defined in several inputs must have the same switches and tracks in each."""
+    input, and a station defined in several inputs must have the same switches and tracks in each. One made from
+    layers holds each input's own switches, so there only the names count."""
     seen = {}
     for o in all_opts:
         for name, e in entries(o).items():
+            if name in o.get(MADE, ()):
+                seen.setdefault(name, None)
+                continue
             key = (sorted(e["switches"]), None if e["tracks"] is None else sorted(e["tracks"]))
             if seen.setdefault(name, key) != key:
                 raise SchematicError(f"station {name} is defined differently in two inputs (switches or tracks)")
@@ -109,9 +114,9 @@ def from_layers(prepared, optlist, names):
     """Add to every input's `stations` one station for each layer its `station_layers` matches; returns the log lines.
     A layer is a `district` of the graph with its edits applied (`prepared`), so switch numbers are the drawn ones. The
     station holds the switches and double crossovers on the layer or, when it has track only, those at the ends of its
-    runs. Layers that give one name make one station, over all inputs, and each input that gave it a switch gets the
-    whole of it (`check` wants one definition a sheet); one that only has a switch of the same number does not. A
-    station the `stations` preference writes itself stands."""
+    runs. Layers that give one name make one station, over all inputs; each input gets its own switches of it only,
+    since two inputs may use one number for different switches. A station the `stations` preference writes itself
+    stands."""
     log, layers_of = [], {}
     on, beside = {}, {}         # station -> {(input, switch number): kind}: on its layers, at the ends of their runs
     asked = {}                                          # pattern -> [(input, its layers)] of the inputs that give it
@@ -154,14 +159,18 @@ def from_layers(prepared, optlist, names):
         elif not switches:
             log.append(f"{of}: not made, no numbered switch is on the layer or at the end of its track")
         else:
-            made[name] = (list(dict.fromkeys(label for _, label in switches)), {i for i, _ in switches})
-            log.append(f"{of}: switches {', '.join(made[name][0])}"
+            for i, label in switches:
+                made.setdefault(name, {}).setdefault(i, []).append(label)
+            held = made[name].items()
+            log.append(f"{of}: switches " + ", ".join(", ".join(sw) + (f" ({names[i]})" if len(held) > 1 else "")
+                                                      for i, sw in held)
                        + ("" if name in on else ", which its track runs from")
                        + ("" if "switch" in switches.values() else "; only double crossovers, which get no station bar"))
     for i, opts in enumerate(optlist):
-        mine = {name: list(sw) for name, (sw, inputs) in made.items() if i in inputs}
+        mine = {name: held[i] for name, held in made.items() if i in held}
         if mine:
             opts["stations"] = {**(opts.get("stations") or {}), **mine}
+            opts[MADE] = sorted(mine)
     return list(dict.fromkeys(log))
 
 
