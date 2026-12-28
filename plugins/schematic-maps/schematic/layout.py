@@ -4,7 +4,7 @@ import itertools
 
 from .columns import Unsettled, node_text, overlaps, place, spans
 from .core import JUNCTION, SchematicError, dedupe  # noqa: F401
-from . import rules
+from . import offsets, rules
 from .orient import build, columns, loops_of, orient, split_through_loops
 from .rows import Rows
 from .sweep import sweep
@@ -62,6 +62,7 @@ def layout(g, opts, warnings):
                         f"big): a lighter search. Only the {BIG_ORIENTATIONS} cheapest orientations that settle, of the "
                         f"{len(found)} kept, are laid out; the row search tries its other starts in the first round of each "
                         "only; and a switch tried with its other leg level re-solves only the rows next to it")
+    refused = []        # `row_offset` errors: an orientation that cannot take the preference is dropped, not drawn without it
     for relax in (False, True):     # the relaxed pass runs only when no orientation settles as it is
         if best is not None:
             break
@@ -77,6 +78,10 @@ def layout(g, opts, warnings):
                     unsettled += 1
                     warnings.append(f"orientation {unsettled} of {len(found)} dropped: {e}")
                 continue
+            except offsets.RowOffsetError as e:
+                if str(e) not in map(str, refused):
+                    refused.append(e)
+                continue
             drawn += 1
             pos = band["x"]
             score = (end_violations(band["nodes"], pos, g, opts),
@@ -85,6 +90,8 @@ def layout(g, opts, warnings):
                 best = (score, band, w)
             if score[0] == 0 and score[1] == 0:
                 break
+    if best is None and refused:
+        raise refused[0]
     if best is None:
         raise SchematicError(f"no drawing found: the column placement did not settle in any of the {len(found)} "
                              "orientations tried")
@@ -141,6 +148,7 @@ def layout_one(g, sig, T, opts, warnings, relax=False, big=False):
         col = columns(nodes, strands)
     order, snaps, enclosed, free, ev = sweep(nodes, strands, col, warnings.append)
     rule_pins = rules.level_legs(nodes, strands, opts) if opts.get("rules", True) else {}
+    moved = offsets.resolve(nodes, opts)        # the `row_offset` switches of this band
 
     def settle(span_filter):
         """Rows and columns, repeated until no two runs clash on a row. Returns (band, rows)."""
@@ -151,7 +159,7 @@ def layout_one(g, sig, T, opts, warnings, relax=False, big=False):
         rows.spans = span_filter
         xcons, refused = set(), set()
         for _ in range(12):
-            R = rows.optimise()
+            R = offsets.apply(rows.optimise(), nodes, strands, moved)     # the rows chosen, the named parts moved out
             rel = [] if relax else None     # each relaxation made in this round, listed as a fault on the band
             if relax:
                 R = relax_rows(R, nodes, strands, rel)

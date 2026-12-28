@@ -1,0 +1,221 @@
+"""The `row_offset` preference: a switch reached by a slope, and what hangs off it, drawn further out, with nothing else
+in the band moved. Small made-up tracks only."""
+import json
+import re
+import tempfile
+import unittest
+from pathlib import Path
+
+import helpers  # noqa: F401  (puts the plugin on the path)
+from schematic import layout, offsets, report, sheet
+from schematic.core import SchematicError
+
+CELL = 28           # pixels a column or a row is drawn at, in the SVG of the plain fixtures below
+
+
+def graph(tracks, switches, ends, labels=None):
+    """A plan graph from tracks (u, port, v, port, cm, main), switch ids and end ids. A switch's label is its id."""
+    nodes = {n: dict(kind="switch", label=(labels or {}).get(n, n), xy=[i * 10, 0], hand=1, dirs={})
+             for i, n in enumerate(switches)}
+    nodes.update({n: dict(kind="end", sub="bumper", label="", xy=[0, 5]) for n in ends})
+    edges = [dict(id=f"t{i}", u=u, up=up, v=v, vp=vp, names=[], cm=float(cm), link=False, main=main, hidden=False)
+             for i, (u, up, v, vp, cm, main) in enumerate(tracks)]
+    return dict(nodes=nodes, edges=edges)
+
+
+def branches(labels=None):
+    """A main 10 - 30 - 31 with a slope up from 10 to switch 20 (its own level track and a sloped leg beyond) and
+    another up from 30 to a level track: the case row_offset is for."""
+    return graph([("w", "E", "10", "A", 300, True), ("10", "B", "30", "A", 900, True),
+                  ("10", "C", "20", "A", 200, False), ("20", "B", "e1", "E", 100, False),
+                  ("20", "C", "e2", "E", 300, False), ("30", "B", "31", "A", 30, True),
+                  ("30", "C", "e3", "E", 300, False), ("31", "B", "e4", "E", 300, True),
+                  ("31", "C", "e5", "E", 300, False)],
+                 ["10", "20", "30", "31"], ["w", "e1", "e2", "e3", "e4", "e5"], labels)
+
+
+def ring():
+    """Four switches in a ring off a main, two ends off the last switch: a value on switch 3 puts its tracks over the ring's."""
+    return graph([("w", "E", "1", "A", 300, True), ("1", "B", "2", "A", 800, True), ("2", "C", "3", "A", 40, False),
+                  ("2", "B", "4", "A", 800, True), ("1", "C", "4", "C", 300, False), ("3", "B", "x0", "E", 50, False),
+                  ("3", "C", "x1", "E", 50, False), ("4", "B", "x2", "E", 300, False)],
+                 ["1", "2", "3", "4"], ["w", "x0", "x1", "x2"])
+
+
+def loop():
+    """Switch 20 is reached by a slope from 10, and its other leg runs back to the main at 30."""
+    return graph([("w", "E", "10", "A", 300, True), ("10", "B", "30", "A", 300, True), ("10", "C", "20", "A", 200, False),
+                  ("20", "B", "30", "C", 300, False), ("20", "C", "x1", "E", 300, False),
+                  ("30", "B", "x2", "E", 300, True)], ["10", "20", "30"], ["w", "x1", "x2"])
+
+
+def solve(g, **prefs):
+    """The band of `g` laid out with these layer 3 preferences (the way the sheet does: options, then layout)."""
+    return layout.layout(g, dict(sheet.DEFAULTS, **prefs), [])
+
+
+def where(band):
+    """{switch or end: (column, row)}, switches by label."""
+    R = band["R"]
+    return {(d.get("label") or n): (band["x"][n], R["nrow"][n]) for n, d in band["nodes"].items() if n in R["nrow"]}
+
+
+def built(g, prefs):
+    """The sheet of `g` drawn from a <name>.preferences.json holding `prefs`."""
+    with tempfile.TemporaryDirectory() as d:
+        (Path(d) / "fx.preferences.json").write_text(json.dumps(prefs))
+        return sheet.build([(g, "fx")], d, preferences=True)
+
+
+def text_at(svg, text):
+    """(x, y) of the one <text> element that says `text`."""
+    found = re.findall(rf'<text x="([\d.]+)" y="([\d.]+)"[^>]*>{re.escape(text)}</text>', svg)
+    assert len(found) == 1, (text, found)
+    return float(found[0][0]), float(found[0][1])
+
+
+class MovedPart(unittest.TestCase):
+    def test_the_switch_and_what_hangs_off_it_move_out_and_nothing_else(self):
+        base, out = where(solve(branches())), where(solve(branches(), row_offset={"20": 1}))
+        for name in ("20", "e1", "e2"):         # the switch, its level track's end and its sloped leg's end
+            self.assertEqual((out[name][0] - base[name][0], out[name][1] - base[name][1]), (1, 1), name)
+        for name in sorted(set(base) - {"20", "e1", "e2"}):     # every other switch and end: the same column, the same row
+            self.assertEqual(out[name], base[name], name)
+
+    def test_the_slope_is_drawn_as_many_rows_longer_at_45_degrees(self):
+        for k in (1, 2, 3):
+            band = solve(branches(), row_offset={"20": k})
+            R, x = band["R"], band["x"]
+            n10 = next(n for n, d in band["nodes"].items() if d["label"] == "10")
+            n20 = next(n for n, d in band["nodes"].items() if d["label"] == "20")
+            slope = next(s for s, d in band["strands"].items() if {d["src"][0], d["dst"][0]} == {n10, n20})
+            rows = R["srow"][slope] - R["nrow"][n10]
+            self.assertEqual(rows, 1 + k)
+            self.assertEqual(band["need"][slope][0], rows)      # as many columns as rows
+            self.assertEqual(layout.check(band), [])
+
+    def test_two_switches_each_move_their_own_part(self):
+        g = graph([("w", "E", "10", "A", 300, True), ("10", "B", "30", "A", 900, True), ("10", "C", "20", "A", 200, False),
+                   ("20", "B", "e1", "E", 100, False), ("20", "C", "40", "A", 100, False), ("40", "B", "e2", "E", 100, False),
+                   ("40", "C", "e3", "E", 100, False), ("30", "B", "e4", "E", 300, True), ("30", "C", "e5", "E", 300, False)],
+                  ["10", "20", "30", "40"], ["w", "e1", "e2", "e3", "e4", "e5"])
+        base = where(solve(g))
+        both = where(solve(g, row_offset={"20": 1, "40": 2}))
+        for name, (dc, dr) in {"20": (1, 1), "e1": (1, 1), "40": (3, 3), "e2": (3, 3), "e3": (3, 3)}.items():
+            self.assertEqual((both[name][0] - base[name][0], both[name][1] - base[name][1]), (dc, dr), name)
+        for name in ("10", "30", "e4", "e5", "w"):
+            self.assertEqual(both[name], base[name], name)
+
+    def test_absent_empty_and_the_same_twice_draw_the_same(self):
+        none, empty = solve(branches()), solve(branches(), row_offset={})
+        self.assertEqual((where(none), none["R"]["srow"]), (where(empty), empty["R"]["srow"]))
+        a, b = solve(branches(), row_offset={"20": 1}), solve(branches(), row_offset={"20": 1})
+        self.assertEqual((where(a), a["R"]["srow"], a["x"]), (where(b), b["R"]["srow"], b["x"]))
+        self.assertEqual(built(branches(), {"row_offset": {"20": 1}}).svg(), built(branches(), {"row_offset": {"20": 1}}).svg())
+
+    def test_the_part_follows_a_moved_switch_given_by_its_plan_number_or_without_its_star(self):
+        starred = branches({"20": "20*"})
+        self.assertEqual(where(solve(starred, row_offset={"20": 1}))["20*"], where(solve(branches(), row_offset={"20": 1}))["20"])
+
+
+class SeenByTheRest(unittest.TestCase):
+    def test_the_fault_report_and_the_drawing_see_the_moved_part(self):
+        s = built(branches(), {"row_offset": {"20": 1}})
+        (title, band, _), = s.bands
+        self.assertEqual(report.run(s)[title]["faults"], [])
+        self.assertEqual(where(band)["20"][1] - where(built(branches(), {}).bands[0][1])["20"][1], 1)
+
+    def test_a_label_and_a_station_bar_follow_the_moved_switch(self):
+        stations = {"Yard": ["10", "20"]}
+        before, after = (built(branches(), p).svg() for p in ({"stations": stations},
+                                                                {"stations": stations, "row_offset": {"20": 1}}))
+        (x0, y0), (x1, y1) = text_at(before, "20"), text_at(after, "20")
+        self.assertEqual(y1 - y0, CELL)                             # the label is a row lower
+        self.assertLessEqual(abs((x1 - x0) - CELL), CELL / 2)       # and about a column along
+        self.assertEqual(text_at(after, "10"), text_at(before, "10"))       # a label of a switch that did not move stays
+        bar = lambda svg: [tuple(map(float, m)) for m in re.findall(r'<path d="M([\d.]+),([\d.]+) L[\d.]+,[\d.]+ L([\d.]+),[\d.]+ L[\d.]+,[\d.]+" stroke-width="1.4"/>', svg)
+                           if float(m[1]) > 120]
+        (l0, t0, r0), (l1, t1, r1) = bar(before)[0], bar(after)[0]
+        self.assertEqual((l1, t1 - t0, r1 - r0), (l0, CELL, CELL))      # same left end, a row lower, a column longer
+
+    def test_a_value_that_causes_a_fault_is_reported_not_refused(self):
+        self.assertEqual(layout.check(solve(ring())), [])
+        for k in (1, 2):
+            s = built(ring(), {"row_offset": {"3": k}})
+            faults = report.run(s)[s.bands[0][0]]["faults"]
+            self.assertTrue(any(f.startswith("cross") for f in faults), faults)
+            self.assertTrue(any(f.startswith("on top of each other") for f in faults), faults)
+            self.assertIn("<svg", s.svg())
+
+
+class Stops(unittest.TestCase):
+    def stops(self, g, prefs, message):
+        with self.assertRaises(SchematicError) as cm:
+            built(g, prefs)
+        self.assertNotIsInstance(cm.exception, (KeyError, TypeError))
+        self.assertRegex(str(cm.exception), message)
+        return cm.exception
+
+    def test_a_value_that_is_not_an_object(self):
+        for bad in ([["20", 1]], "20", 1, True):
+            self.stops(branches(), {"row_offset": bad}, "row_offset must be an object")
+
+    def test_a_value_that_is_not_a_whole_number(self):
+        for bad in (1.5, "1", True, None, [1], {"rows": 1}):
+            self.stops(branches(), {"row_offset": {"20": bad}}, r"row_offset for switch 20: rows must be a whole number")
+
+    def test_zero_a_negative_and_a_too_big_value(self):
+        self.stops(branches(), {"row_offset": {"20": 0}}, r"switch 20: rows must be 1 to 8, not 0")
+        self.stops(branches(), {"row_offset": {"20": 9}}, r"switch 20: rows must be 1 to 8, not 9")
+        self.stops(branches(), {"row_offset": {"20": -1}}, r"switch 20: -1 is negative; a row offset puts the switch further out")
+
+    def test_a_key_that_is_no_switch_of_the_input(self):
+        self.stops(branches(), {"row_offset": {"99": 1}}, r"fx: row_offset names switch 99, which this input does not have")
+        self.stops(branches(), {"row_offset": {"": 1}}, r"switch label must be a non-empty string")
+        self.stops(branches(), {"row_offset": {"e1": 1}}, r"switch e1, which this input does not have")      # an end is no switch
+
+    def test_two_keys_for_one_switch(self):
+        self.stops(branches({"20": "20*"}), {"row_offset": {"20": 1, "20*": 2}}, r"which are the same switch")
+
+    def test_a_number_two_switches_share(self):
+        self.stops(branches({"31": "30"}), {"row_offset": {"30": 1}}, r"switch 30: 2 switches of this band have that number")
+
+    def test_a_switch_no_slope_runs_into(self):
+        for label in ("10", "30", "31"):        # on the main row: nothing to be further from
+            self.stops(branches(), {"row_offset": {label: 1}}, rf"switch {label}: no sloped track runs into it")
+
+    def test_a_switch_whose_far_side_joins_back_to_the_slope(self):
+        self.stops(loop(), {"row_offset": {"20": 1}}, r"switch 20: what hangs off it joins back to the track its slope leaves")
+
+    def test_an_error_is_raised_before_any_layout_for_a_bad_shape(self):
+        from unittest import mock
+        with mock.patch.object(layout, "layout", side_effect=AssertionError("laid out")):
+            self.stops(branches(), {"row_offset": {"20": 1.5}}, "whole number")
+            self.stops(branches(), {"row_offset": {"99": 1}}, "does not have")
+
+
+class Moving(unittest.TestCase):
+    """offsets.apply on made-up rows."""
+
+    def made(self):
+        """m (row 2) slopes down to n (row 1) by strand s; n's level leg b runs to end p, its sloped leg c to end q (row 0)."""
+        nodes = {k: dict(kind="switch" if k in "mn" else "end", label=k) for k in "mnpq"}
+        strands = {"s": dict(src=("m", "C"), dst=("n", "A")), "b": dict(src=("n", "B"), dst=("p", "E")),
+                   "c": dict(src=("n", "C"), dst=("q", "E")), "main": dict(src=("m", "B"), dst=("m", "A"))}
+        R = dict(srow=dict(s=1, b=1, c=0, main=2), nrow=dict(m=2, n=1, p=1, q=0), diag=set(), cost=0)
+        return R, nodes, strands
+
+    def test_a_part_moved_under_row_zero_brings_the_whole_band_up(self):
+        R, nodes, strands = self.made()
+        out = offsets.apply(R, nodes, strands, [("n", "n", 2)])
+        self.assertEqual(out["nrow"], dict(m=4, n=1, p=1, q=0))        # n, p, q two rows further down, m and its main two up
+        self.assertEqual(out["srow"], dict(s=1, b=1, c=0, main=4))
+        self.assertEqual(R["nrow"], dict(m=2, n=1, p=1, q=0))           # the rows given are not changed
+
+    def test_nothing_wanted_gives_the_same_rows(self):
+        R, nodes, strands = self.made()
+        self.assertIs(offsets.apply(R, nodes, strands, []), R)
+
+
+if __name__ == "__main__":
+    unittest.main()
