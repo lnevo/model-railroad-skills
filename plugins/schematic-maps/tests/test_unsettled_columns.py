@@ -34,24 +34,24 @@ class Relaxed(unittest.TestCase):
         for _, band, _ in helpers.build().bands:
             self.assertFalse(any("relaxed" in f for f in layout.check(band)))
 
-    def test_place_without_relaxing_still_raises(self):
+    def test_columns_without_relaxing_still_raise(self):
         calls = []
-        real = columns.place
+        real = layout.hold_columns
 
         def spy(*a, **k):
-            calls.append("relaxed" in k and k["relaxed"] is not None)
+            calls.append(a[7] is not None)          # the relaxed pass's notes
             try:
                 return real(*a, **k)
             except columns.Unsettled:
                 calls.append("raised")
                 raise
 
-        with unittest.mock.patch.object(layout, "place", spy):
+        with unittest.mock.patch.object(layout, "hold_columns", spy):
             s = build("min11.json")
         self.assertTrue(s.bands[0][1]["relaxed"])      # the relaxed try drew it: it did not raise
         first_raise = calls.index("raised")
         self.assertNotIn(True, calls[:first_raise])         # not relaxed until a plain try failed
-        self.assertIn(True, calls[first_raise:])            # and then the relaxed try is the one that is passed by keyword
+        self.assertIn(True, calls[first_raise:])            # and then the relaxed one is tried
 
     def test_notes_are_fresh_for_each_settling_round(self):
         for name in ("min11.json", "min24.json", "min38.json"):
