@@ -120,6 +120,7 @@ def build_input(graph, name, opts, tracks, log, milepost=None, prepared=None):
     sides.check_labels(g["nodes"], opts, name)          # `switch_side`, likewise
     mirror.check_labels(g["nodes"], opts, name)         # `mirror`
     along.check_labels(g["nodes"], opts, name)          # and `column_offset`
+    columns.check_shorten(opts, name)                   # `shorten`: its shape; check_run_hints says what it reaches
     rail = {}
     if opts.get("main_route") and (opts.get("facing_letters") or opts.get("direction_arrows")):
         rail, conflicts = direction.east(g, opts["main_route"], lambda r: edits.by_label(g, r))
@@ -173,6 +174,7 @@ def build_input(graph, name, opts, tracks, log, milepost=None, prepared=None):
         opts = without_switches(opts, skipped, log)
     draw.check_control_points(opts, out, name)
     columns.check_run_hints([b for _, b, _ in out], opts)
+    log += [f"{title}: {line}" for title, band, _ in out for line in columns.idle_bumper_hints(band, opts)]
     return out
 
 
