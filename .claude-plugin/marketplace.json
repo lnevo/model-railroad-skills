@@ -21,6 +21,11 @@
       "name": "schematic-maps",
       "source": "./plugins/schematic-maps",
       "description": "Draw a layout's track as a clean schematic diagram from a track plan and a JMRI Layout Editor panel: one band per level, yard ladders, loops, helixes and signal masts, checked for crossings and overlapping labels."
+    },
+    {
+      "name": "anyrail-editor",
+      "source": "./plugins/anyrail-editor",
+      "description": "Inspect AnyRail layers, rename a layer in a new copy and replay reference track edits."
     }
   ]
 }
