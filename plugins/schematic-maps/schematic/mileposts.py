@@ -230,10 +230,16 @@ def number(v):
     return f"{round(v, 4):g}"
 
 
+def cut_at_start(sid, s):
+    """Whether a detail sheet cut the strand short at its start (detail.cut names that end CUT:<strand>). The prefix alone does not say: a plan
+    cut's track end (`anyplan --cut --stubs`) starts with CUT: too, and is the track's own end."""
+    return "cut_from" in s and s["src"][0] == f"CUT:{sid}"
+
+
 def local_span(sid, s):
     """The share of its own (possibly half) edge a strand covers, as (at its start, at its end), 0 at the edge's `u`."""
     e0, _ = s["ends"]
-    src = s["cut_from"] if s["src"][0].startswith("CUT:") else s["src"][0]     # a detail cut replaced the far end
+    src = s["cut_from"] if cut_at_start(sid, s) else s["src"][0]     # a detail cut replaced the far end
     if sid.endswith(".0"):
         return (0.5, 0.0) if src.startswith("turn:") else (0.0, 0.5)
     if sid.endswith(".1"):
@@ -264,10 +270,10 @@ def span(band, sid):
     if "cut_cm" in s:                    # a detail sheet cut the track short: only the part kept is drawn
         whole = s["cm"] / 2 if sid.endswith((".0", ".1")) else s["cm"]
         share = min(1.0, s["cut_cm"] / whole) if whole else 1.0
-        if s["dst"][0].startswith("CUT:"):
-            b = a + (b - a) * share
-        else:
+        if cut_at_start(sid, s):
             a = b + (a - b) * share
+        else:
+            b = a + (b - a) * share
     return a, b
 
 

@@ -83,7 +83,7 @@ To lengthen a run without making the band wider (a wider band can rescale the wh
 
 Interlocking limits are a layer 1 fact too: `control_points` in the plan overrides, `{"Cedar": {"code": "CD", "switches": ["1", "3"]}}` (`code` optional; a switch is text or a number, a moved switch's star and a double crossover's number both match). Detail sheets (never the overall sheet) draw a square bracket across the tracks through those switches at each outer end and the quoted name, `"CEDAR" [CD]`, through the label placer. All a control point's switches must be on one band and on the plan, or the command stops and names the control point. Leave the key out and nothing changes.
 
-Declared ends are layer 1 facts that outrank the fault count: `left_end` is the track whose end must be the leftmost on its band and run leftward from its switch, and `helix_side` is the side a level's helix ends on.
+Declared ends are layer 1 facts that outrank the fault count: `left_end` is the track whose end must be the leftmost on its band and run leftward from its switch, and `helix_side` is the side a level's helix ends on: `"east"` for all of them, or one side for each helix track, by its switch or its name, `{"3": "west", "17": "east"}`, naming every one.
 
 Settings that are tuning, not per-switch hints: `ladder_link_max_cm` (40) and `long_track_cm` (100), in the overrides.
 
