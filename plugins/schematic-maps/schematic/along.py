@@ -343,16 +343,18 @@ def edge_rules(x, part):
     return at, out
 
 
-def apply(R, nodes, strands, x, need, enclosed, wanted, opts, warnings):
+def apply(R, nodes, strands, x, need, enclosed, wanted, opts, warnings, aligned=()):
     """The columns `x` with each wanted switch (resolve's result) and what moves with it slid along. `enclosed`: the
-    tracks inside each turnback, as the search left them. x is not changed. ColumnOffsetError when a switch has no run,
+    tracks inside each turnback, as the search left them. x is not changed. `aligned`: the labels of those that are
+    `align_column`'s (align.py), which the log names by that key. ColumnOffsetError when a switch has no run,
     two switches named each move the other, two numbers cannot both be had, or one cannot in the width it keeps."""
     parts, partners = {}, {}
     for n, label, by, _ in wanted:
         parts[label], partners[label] = moving(R, nodes, strands, n, label)
         parts[label] |= trailing(nodes, strands, x, parts[label], ENDS.get(by) or by, opts)
         if partners[label]:
-            warnings.append(f"column_offset: {' and '.join(called(nodes, strands, h) for h in partners[label])} "
+            warnings.append(f"{'align_column' if label in aligned else 'column_offset'}: "
+                            f"{' and '.join(called(nodes, strands, h) for h in partners[label])} "
                             f"move{'s' if len(partners[label]) == 1 else ''} along with switch {label}: the track between them "
                             "keeps its length")
     for (n, one, *_), (m, two, *_) in itertools.combinations(wanted, 2):

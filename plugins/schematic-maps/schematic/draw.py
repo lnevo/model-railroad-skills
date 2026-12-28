@@ -893,6 +893,38 @@ def title_fields(opts):
     return out
 
 
+def stretch(widest, share, w):
+    """How many times longer `equal_width` draws a band `w` wide, `share` of the widest being asked for."""
+    return min(2.5, widest * share / max(w, 1))
+
+
+def left_of(opts, key, w, total_w):
+    """Where a band `w` wide starts on a page `total_w` wide when it is not folded, by its band_align and band_shift."""
+    room = total_w - 120 - w
+    side = opts.get("band_align", {}).get(key, "centre")
+    return 40 + {"left": 0, "right": room}.get(side, room / 2) + opts.get("band_shift", {}).get(key, 0)
+
+
+def page_places(bands, opts):
+    """[(a, k)] for each of `bands`, [(title, band, options)]: column c stands at a + k * c on the page, in drawing units,
+    when no band is folded; k is negative on a band turned end for end. As page_svg places them, without drawing."""
+    sized = []
+    for title, band, o in bands:
+        x, key = band["x"].values(), band_key(title)
+        cell = o.get("band_cell", {}).get(key, o["cell"])
+        sized.append([key, min(x), max(x), cell, key in o.get("rotate_bands", ()), band.get("nudge", 0)])
+    if opts.get("equal_width"):
+        widest = max((x1 - x0) * cell for _, x0, x1, cell, *_ in sized)
+        for s in sized:
+            s[3] *= stretch(widest, opts.get("band_width", {}).get(s[0], 1.0), (s[2] - s[1]) * s[3])
+    total_w = max((x1 - x0) * cell for _, x0, x1, cell, *_ in sized) + 120
+    out = []
+    for key, x0, x1, cell, turned, nudge in sized:
+        left = left_of(opts, key, (x1 - x0) * cell, total_w) + nudge
+        out.append((left + x1 * cell, -cell) if turned else (left - x0 * cell, cell))
+    return out
+
+
 def page_svg(bands, opts):
     """The finished page as SVG text."""
     pw, ph, m = 1056, 816, 48
@@ -927,7 +959,7 @@ def page_svg(bands, opts):
             key = band_key(title)
             cell = o.get("band_cell", {}).get(key, o["cell"])
             share = opts.get("band_width", {}).get(key, 1.0)        # owner's hint: this band a little narrower
-            factor = min(2.5, widest * share / max(w, 1))
+            factor = stretch(widest, share, w)
             item[2] = dict(o, band_cell=dict(o.get("band_cell", {}), **{key: cell * factor}))
             _, w2, bottom = draw_band(band, title, item[2], 0, 0)
             item[3], item[4] = w2 - 110, bottom
@@ -964,12 +996,10 @@ def page_svg(bands, opts):
     for i, seg, number, count in rows:
         title, band, o, w, h = sized[i]
         if seg is None:
-            side = opts.get("band_align", {}).get(band_key(title), "centre")
-            room = total_w - 120 - w
-            left = 40 + {"left": 0, "right": room}.get(side, room / 2)
-            left += opts.get("band_shift", {}).get(band_key(title), 0)      # owner's nudge, in drawing units
+            left = left_of(opts, band_key(title), w, total_w) + band.get("nudge", 0)       # `align_column`'s part of a column
             if centred:
                 left = 0
+            start = left
             part, _, _ = draw_band(band, title, o, y, left)
             body += part
         else:
@@ -990,6 +1020,9 @@ def page_svg(bands, opts):
                 body.append(f'<text x="{start:.1f}" y="{y + 4 + lead:.1f}" font-size="12" font-weight="bold" '
                             f'letter-spacing="1.5" fill="#000" stroke="none">{escape(title.upper())} (CONTINUED)</text>')
             fold.arrows(body, infos[i], o, y, seg, number, count, start)
+        if "_placed" in opts:                  # where each row of the page stands: (band, start, its part of the band, cell, turned)
+            key = band_key(title)
+            opts["_placed"].append((i, start, seg, o.get("band_cell", {}).get(key, o["cell"]), key in o.get("rotate_bands", ())))
         y += h + gap
     ox = (pw - total_w * scale) / 2
     oy = top + ((ph - top - foot) - total_h * scale) / 2

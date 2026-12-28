@@ -1,0 +1,352 @@
+"""The `align_column` preference: a named switch of one band drawn in the same column of the page as a named switch of
+another. Small made-up tracks only, and the example's sheet."""
+import copy
+import json
+import re
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import helpers
+from schematic import align, along, draw, layout, le, report, sheet
+from schematic.core import SchematicError
+from test_row_offset import branches, made_up, two_pieces, where
+
+UPPER = "11A-e0 300,11B-12B 1500,11C-13A 200,13B-12C 1200,13C-e1 100,12A-e2 300"      # a runaround: 13, with a spur, on the siding
+SIDING = "1A-e0 300,1B-2C 900,1C-2B 800,2A-e1 300"         # each track slopes at one switch, at opposite ends
+
+
+def drawn(graphs, prefs=None, page=None):
+    """The sheet of `graphs`, {input name: graph}, with each input's preferences and the page's."""
+    with tempfile.TemporaryDirectory() as d:
+        for name, p in (prefs or {}).items():
+            (Path(d) / f"{name}.preferences.json").write_text(json.dumps(p))
+        if page:
+            (Path(d) / "sheet.preferences.json").write_text(json.dumps(page))
+        return sheet.build([(copy.deepcopy(g), name) for name, g in graphs.items()], d)
+
+
+def pair():
+    return {"upper": made_up(UPPER), "lower": branches()}
+
+
+def lined(value, page=None, graphs=None, **lower):
+    return drawn(graphs or pair(), {"lower": dict(lower, align_column=value)}, page)
+
+
+def spots(s):
+    """{switch: x on the page, in drawing units}, from where page_svg last put each band of the sheet `s`."""
+    calls, real = {}, draw.draw_band
+
+    def spy(band, title, opts, top, left):
+        calls[title] = band, opts, left
+        return real(band, title, opts, top, left)
+
+    with mock.patch.object(draw, "draw_band", spy):
+        s.redraw()
+    out = {}
+    for title, (band, opts, left) in calls.items():
+        key, x = draw.band_key(title), band["x"]
+        cell = opts.get("band_cell", {}).get(key, opts["cell"])
+        for n, d in band["nodes"].items():
+            if d["kind"] == "switch":
+                c = max(x.values()) - x[n] if key in opts.get("rotate_bands", ()) else x[n] - min(x.values())
+                out[d["label"]] = left + c * cell
+    return out
+
+
+def band_of(s, word):
+    return next(b for t, b, _ in s.bands if t.startswith(word))
+
+
+class InLine(unittest.TestCase):
+    def check(self, s, *pairs):
+        at = spots(s)
+        for a, b in pairs:
+            self.assertAlmostEqual(at[a], at[b], delta=0.1, msg=(a, b))
+        self.assertEqual({t: f for t, f in s.faults().items() if f}, {})
+
+    def test_every_switch_goes_in_line_with_every_switch_of_the_other_band(self):
+        base = drawn(pair())
+        for a in ("10", "20", "30", "31"):
+            for b in ("11", "12", "13"):
+                s = lined({a: b})
+                self.check(s, (a, b))
+                self.assertEqual(band_of(s, "Lower")["R"], band_of(base, "Lower")["R"])
+                self.assertEqual(band_of(s, "Upper")["x"], band_of(base, "Upper")["x"])      # the other band stays as it was
+                self.assertLessEqual(abs(band_of(s, "Lower").get("nudge", 0)), 28)
+                self.assertTrue(any(line.startswith(f"align_column: switch {a} is drawn ") for line in s.log), s.log)
+
+    def test_the_drawn_number_of_the_switch_moves_with_it(self):
+        spec = "1A-e0 300,1B-e1 300,1C-e2 300"
+        s = drawn({"upper": made_up(spec.replace("1A", "7A").replace("1B", "7B").replace("1C", "7C")),
+                   "lower": made_up("1A-e0 900,1B-e1 300,1C-e2 300")}, {"lower": {"align_column": {"1": "7"}}})
+        x = [float(re.search(rf'<text x="([\d.]+)"[^>]*>{n}</text>', s.svg())[1]) for n in "17"]
+        self.assertAlmostEqual(*x, delta=0.11)
+
+    def test_page_settings_are_counted(self):
+        for page in ({"equal_width": True}, {"equal_width": True, "band_width": {"Lower": 0.8}}, {"rotate_bands": ["Lower"]},
+                     {"rotate_bands": ["Upper"]}, {"rotate_bands": ["Upper", "Lower"]}, {"band_align": {"Lower": "left"}},
+                     {"band_align": {"Lower": "right"}}, {"band_shift": {"Lower": 33}}, {"band_cell": {"Upper": 40}},
+                     {"rotate_bands": ["Lower"], "equal_width": True, "band_align": {"Lower": "right"}}):
+            for value in ({"20": "12"}, {"30": "13"}):
+                with self.subTest(page=page, value=value):
+                    self.check(lined(value, page), *value.items())
+
+    def test_with_the_sibling_keys(self):
+        for prefs in ({"row_offset": {"20": 1}}, {"switch_side": {"31": "above"}}, {"mirror": {"10": "C"}},
+                      {"column_offset": {"30": 2}}, {"column_offset": {"30": {"columns": 1, "keep_width": True}}},
+                      {"mirror": {"30": "B"}, "switch_side": {"31": "below"}, "row_offset": {"20": 1}, "column_offset": {"30": 1}}):
+            base = band_of(drawn(pair(), {"lower": prefs}), "Lower")
+            for page in ({}, {"rotate_bands": ["Lower"]}):
+                with self.subTest(prefs=prefs, page=page):
+                    to = "12" if page else "13"
+                    s = lined({"20": to}, page, **prefs)
+                    at, out = spots(s), band_of(s, "Lower")
+                    self.assertAlmostEqual(at["20"], at[to], delta=0.1)
+                    self.assertEqual(out["R"], base["R"])
+                    self.assertEqual(s.faults()["Lower level"], layout.check(base))
+                    if "column_offset" in prefs:        # still exactly as far along as the number says
+                        free = band_of(drawn(pair(), {"lower": {k: v for k, v in prefs.items() if k != "column_offset"}}), "Lower")
+                        by = prefs["column_offset"]["30"]
+                        self.assertEqual(where(out)["30"][0] - where(free)["30"][0], by if by in (1, 2) else 1)
+
+    def test_a_sidings_two_tracks_do_not_meet(self):
+        for hands in ((1, 1), (1, -1), (-1, 1), (-1, -1)):
+            g = made_up(SIDING)
+            g["nodes"]["1"]["hand"], g["nodes"]["2"]["hand"] = hands
+            for value in ({"1": "12"}, {"2": "11"}, {"1": "13"}, {"2": "13"}):
+                s = lined(value, graphs={"upper": made_up(UPPER), "lower": g})
+                self.check(s, *value.items())
+                at = where(band_of(s, "Lower"))
+                self.assertGreater(at["2"][0] - at["1"][0], 1, (hands, value))
+
+    def test_two_switches_of_a_band_line_up_with_two_of_the_other(self):
+        self.check(lined({"20": "11", "30": "13"}), ("20", "11"), ("30", "13"))
+
+    def test_a_chain_and_a_band_that_both_moves_and_is_followed(self):
+        third = made_up("41A-e0 900,41B-e1 300,41C-e2 100")
+        s = drawn(dict(pair(), third=third), page={"align_column": {"41": "20", "20": "12"}})
+        self.check(s, ("41", "20"), ("20", "12"))
+
+    def test_keys_that_name_switches_both_ways_between_two_bands(self):
+        s = drawn(pair(), {"lower": {"align_column": {"10": "11"}}, "upper": {"align_column": {"12": "31"}}})
+        self.check(s, ("10", "11"), ("12", "31"))
+
+    def test_a_crossovers_other_half_slides_along_and_the_log_names_this_key(self):
+        ring = "1A-e0 300,2B-e1 300,1C-2C 30,1B-3B 900,2A-4A 900,3C-4C 30,3A-e2 300,4B-e3 300"
+        s = lined({"1": "13"}, graphs={"upper": made_up(UPPER), "lower": made_up(ring)})
+        self.check(s, ("1", "13"))
+        self.assertTrue(any("align_column: switch 2 moves along with switch 1" in line for line in s.log), s.log)
+
+
+class OtherBand(unittest.TestCase):
+    def test_one_number_on_several_bands(self):
+        graphs = {"upper": made_up(UPPER), "lower": branches(), "third": branches()}
+        with self.assertRaisesRegex(align.AlignError, 'switch 13: Lower level and Third level each have a switch 20; say which, '
+                                                      'as {"13": {"switch": "20", "band": "Lower level"}}'):
+            drawn(graphs, {"upper": {"align_column": {"13": "20"}}})
+        for band in ("Third", "Third level"):
+            s = drawn(graphs, {"upper": {"align_column": {"13": {"switch": "20", "band": band}}}})
+            x = [b["x"] for t, b, _ in s.bands]
+            self.assertEqual(x[1], x[2])            # neither of the others moved
+            self.assertEqual(band_of(s, "Upper")["aligned"][0][2], "Third level")
+
+    def test_a_key_that_is_the_same_number_as_its_value(self):
+        graphs = {"upper": branches(), "lower": made_up("20A-e0 900,20B-e1 300,20C-e2 300")}
+        for prefs, page in (({"lower": {"align_column": {"20": "20"}}}, None),
+                            ({}, {"align_column": {"20": {"switch": "20", "band": "Upper"}}})):
+            s = drawn(graphs, prefs, page)
+            self.assertEqual([len(b.get("aligned", ())) for _, b, _ in s.bands], [0, 1])
+            self.assertEqual(s.faults(), {"Upper level": [], "Lower level": []})
+
+    def test_a_switch_on_a_piece_that_was_not_drawn(self):
+        real = layout.layout
+
+        def fail_the_second(g, opts, w):
+            if "b10" in g["nodes"]:
+                raise SchematicError("no drawing found")
+            return real(g, opts, w)
+
+        g = two_pieces()
+        for n, d in g["nodes"].items():
+            if n.startswith("b") and d["kind"] == "switch":
+                d["label"] = n
+        with mock.patch.object(layout, "layout", fail_the_second):
+            log = drawn({"fx": g, "upper": made_up(UPPER)}, page={"align_column": {"13": "b10", "b20": "12"}}).log
+        self.assertIn("align_column: switch 13 is not lined up with switch b10, which is on a piece that was not drawn", log)
+        self.assertTrue(any("its align_column for switch b20 is not applied" in line for line in log), log)
+
+
+class ThePage(unittest.TestCase):
+    def test_without_the_key_nothing_of_it_runs_and_the_page_is_the_same(self):
+        with mock.patch.object(align, "Slide", side_effect=AssertionError("run")), \
+                mock.patch.object(align, "on_page", side_effect=AssertionError("run")):
+            plain = drawn(pair())
+            empty = drawn(pair(), {"lower": {"align_column": {}}})
+        self.assertEqual((plain.svg(), plain.log), (empty.svg(), empty.log))
+        self.assertFalse(any(k in b for _, b, _ in plain.bands for k in ("nudge", "sliding", "aligned", "unaligned")))
+
+    def test_the_same_twice_and_nothing_left_on_the_band(self):
+        a, b = lined({"20": "12"}), lined({"20": "12"})
+        self.assertEqual((a.svg(), a.log), (b.svg(), b.log))
+        self.assertFalse(any("sliding" in band for _, band, _ in a.bands))
+
+    def test_a_folded_band_is_reported_not_refused(self):
+        spec = "1A-e0 300," + ",".join(f"{k}B-{k + 1}A 900,{k}C-e{k} 50" for k in range(1, 9)) + ",9B-e10 300,9C-e11 50"
+        graphs = {"upper": made_up(re.sub(r"(\d)([ABC])", r"2\1\2", spec)), "lower": made_up(spec)}
+        s = lined({"4": "27"}, {"fold": True, "fold_min_scale": 0.95}, graphs)
+        self.assertTrue(any(line.startswith("page folding") for line in s.log), s.log)
+        found = report.run(s)["Lower level"]["faults"]
+        self.assertEqual(len(found), 1)
+        self.assertRegex(found[0], r"^not in line: switch 4 is drawn [\d.]+ columns \w+ of switch 27 \(Upper level\), as a folded")
+        self.assertIn(f"align_column: Lower level: {found[0]}", s.log)
+        s = lined({"4": "27"}, None, graphs)            # the same sheet, not folded
+        at = spots(s)
+        self.assertAlmostEqual(at["4"], at["27"], delta=0.1)
+        self.assertEqual(s.faults()["Lower level"], [])
+
+    def test_a_second_switch_between_columns_of_two_widths_goes_to_the_nearest_and_is_reported(self):
+        page, n = {"band_cell": {"Upper": 37}}, 0
+        for value in ({"20": "11", "30": "13"}, {"10": "11", "31": "12"}):
+            s = lined(value, page)
+            at = spots(s)
+            off = [abs(at[a] - at[b]) for a, b in sorted(value.items())]
+            self.assertLess(off[0], 0.1)
+            self.assertLessEqual(off[1], 14.1)
+            self.assertEqual(len(s.faults()["Lower level"]), int(off[1] > 0.1))
+            n += off[1] > 0.1
+        self.assertTrue(n)
+
+    def test_station_bars_follow(self):
+        prefs = {"stations": {"Yard": ["20"]}}
+        bar = lambda s: float(re.search(r'<text x="([\d.]+)"[^>]*>YARD</text>', s.svg())[1])
+        self.assertGreater(bar(lined({"20": "12"}, **prefs)), bar(drawn(pair(), {"lower": prefs})))
+
+    def test_a_room_round_that_cannot_take_it_keeps_the_drawing_before_it(self):
+        real, rounds = align.apply, []
+
+        def once(*a):
+            rounds.append(1)
+            if len(rounds) > 1:
+                raise align.AlignError("align_column for switch 20: too near")
+            return real(*a)
+
+        def unplaced(bands, o):
+            for _, band, _ in bands:
+                band["unplaced"], band["short"] = ["x"], [next(iter(band["strands"]))]
+            return "<svg></svg>"
+
+        with mock.patch.object(align, "apply", once), mock.patch.object(sheet.draw, "page_svg", unplaced), \
+                mock.patch.object(align, "on_page", return_value=[]):
+            s = lined({"20": "12"})
+        self.assertEqual(len(rounds), 2)
+        self.assertIn("R12 round 1 not kept, the earlier drawing stands: align_column for switch 20: too near", s.log)
+
+    def test_a_room_round_lines_up_again(self):
+        g = pair()
+        real, first = draw.page_svg, []
+
+        def short_once(bands, o):
+            out = real(bands, o)
+            for title, band, _ in bands:
+                if title.startswith("Upper") and not first:
+                    first.append(1)
+                    band["unplaced"], band["short"] = ["x"], [next(k for k in sorted(band["strands"]) if draw.can_grow(band, k))]
+            return out
+
+        with mock.patch.object(sheet.draw, "page_svg", short_once):
+            s = lined({"20": "12"}, graphs=g)
+        self.assertTrue(any(line.startswith("R12 round 1: upper runs lengthened") for line in s.log), s.log)
+        self.assertEqual(sum(line.startswith("align_column: switch 20 is drawn") for line in s.log), 1)
+        at = spots(s)
+        self.assertAlmostEqual(at["20"], at["12"], delta=0.1)
+
+    def test_a_panel_of_the_sheet_draws(self):
+        self.assertTrue(le.panel(lined({"30": "13"}).bands))
+
+    def test_the_example(self):
+        labels = {t: sorted(d["label"] for d in b["nodes"].values() if d["kind"] == "switch") for t, b, _ in helpers.build().bands}
+        (low, a), (high, b) = sorted(labels.items())
+        src, tried = helpers.data_with_signals(), 0
+        with tempfile.TemporaryDirectory() as d:
+            for p in src.iterdir():
+                if p.is_file():
+                    shutil.copy(p, d)
+            f = Path(d) / "example.preferences.json"
+            prefs = json.loads(f.read_text())
+            for one, two in ((a[0], b[-1]), (b[0], a[-1]), (a[-1], b[0])):
+                if a.count(one) + b.count(one) > 1 or a.count(two) + b.count(two) > 1:
+                    continue
+                f.write_text(json.dumps(dict(prefs, align_column={one: two})))
+                s = sheet.build([(helpers.graph(), "example")], d)
+                self.assertEqual({t: v for t, v in s.faults().items() if v}, {}, (one, two))
+                tried += 1
+        self.assertGreater(tried, 0)
+
+
+class Stops(unittest.TestCase):
+    def stops(self, value, message, page=None, **lower):
+        with self.assertRaisesRegex(align.AlignError, message):
+            lined(value, page, **lower)
+
+    def test_before_any_layout(self):
+        with mock.patch.object(layout, "layout", side_effect=AssertionError("laid out")):
+            for bad in ([["20", "12"]], "20", 1, True):
+                self.stops(bad, "align_column must be an object of switch label")
+            for bad in (12, "", " ", None, True, ["12"]):
+                self.stops({"20": bad}, "align_column for switch 20: the switch to line it up with must be a switch label")
+            for bad in ({}, {"switch": "12"}, {"band": "Upper"}, {"switch": "12", "band": "Upper", "rows": 1}):
+                self.stops({"20": bad}, 'switch 20: an object value holds "switch" and "band", both')
+            self.stops({"20": {"switch": "12", "band": 1}}, 'switch 20: "band" must be')
+            self.stops({" ": "12"}, "switch label must be a non-empty string")
+            self.stops({"99": "12"}, "lower: align_column names switch 99, which this input does not have")
+            self.stops({"12": "20"}, "lower: align_column names switch 12, which this input does not have")
+            self.stops({"20": "99"}, "align_column for switch 20 names switch 99, which no input of the sheet has")
+            self.stops({"20": "12"}, "align_column and column_offset both say where switch 20 goes", column_offset={"20": 1})
+
+    def test_two_keys_for_one_switch(self):
+        with self.assertRaisesRegex(align.AlignError, "switch 20\\* and switch 20, which are the same switch: keep one"):
+            lined({"20": "12", "20*": "13"}, graphs={"upper": made_up(UPPER), "lower": branches({"20": "20*"})})
+
+    def test_what_only_the_bands_can_say(self):
+        self.stops({"20": "30"}, "switch 20: switch 30 is on the same band, Lower level; name a switch of another band")
+        self.stops({"20": {"switch": "12", "band": "Middle"}}, "switch 20: there is no band Middle to find switch 12 on "
+                                                               r"\(bands: Upper level, Lower level\)")
+        self.stops({"20": {"switch": "12", "band": "Lower"}}, "switch 20: Lower has no switch 12")
+        for value, prefs in (({"30": "13"}, {"30": "31"}), ({"20": "30"}, {"13": "12", "12": "30"})):
+            with self.assertRaisesRegex(align.AlignError, "switch"):
+                lined(value, graphs={"upper": made_up(UPPER), "lower": branches(prefs)})
+
+    def test_a_shared_number(self):
+        for value, graphs in (({"30": "13"}, {"upper": made_up(UPPER), "lower": branches({"31": "30"})}),
+                              ({"13": "30"}, {"lower": made_up(UPPER), "other": branches({"31": "30"})})):
+            with self.assertRaisesRegex(align.AlignError, "2 switches of .* level have the number 30"):
+                lined(value, graphs=graphs)
+
+    def test_a_ring(self):
+        with self.assertRaisesRegex(align.AlignError, "align_column for switch 13 and switch 20: each is lined up with the other"):
+            drawn(pair(), page={"align_column": {"20": "13", "13": "20"}})
+
+    def test_what_cannot_slide_names_both_switches(self):
+        real = along.sloped_leg
+        with mock.patch.object(along, "sloped_leg", lambda R, nodes, strands, n: None if n == "20" else real(R, nodes, strands, n)):
+            self.stops({"20": "12"}, r"align_column for switch 20 \(to line up with switch 12\): .*no run")
+        self.stops({"10": "12", "30": "11"}, r"switch 10 \(to line up with switch 12\) and switch 30 \(to line up with "
+                                             r"switch 11\): .* too near each other")
+
+    def test_one_that_stays_as_far_off_however_far_it_slides(self):
+        page = {"band_align": {"Upper": "right", "Lower": "right"}}
+        with self.assertRaisesRegex(align.AlignError, r"align_column for switch 20: it cannot be brought in line with switch 12 "
+                                                      r"of Upper level: however far it slides it stays 7 "
+                                                      r"columns off.* try band_shift {\"Lower\": 196}"):
+            lined({"20": "12"}, page)
+        s = lined({"20": "12"}, dict(page, band_shift={"Lower": 196}))      # what the message suggests: seven columns
+        at = spots(s)
+        self.assertAlmostEqual(at["20"], at["12"], delta=0.1)
+
+
+if __name__ == "__main__":
+    unittest.main()
