@@ -41,8 +41,8 @@ def refs(nodes, n):
 
 def hint_tracks(hint, n_fixed):
     """The track names a run hint lists after its fixed fields (none: any track between the two switches). The object
-    that picks a leg in a `shorten` hint is no name."""
-    return {str(t).upper() for t in hint[n_fixed:] if n_fixed > 2 or not isinstance(t, dict)}
+    that picks a leg in a hint for a track to a bumper is no name."""
+    return {str(t).upper() for t in hint[n_fixed:] if not isinstance(t, dict)}
 
 
 def strand_names(s):
@@ -51,7 +51,8 @@ def strand_names(s):
     return {full} | set(full.split(" / ")) if full else set()
 
 
-BUMPER = "bumper"       # in a `shorten` hint, in place of a switch: the track end of a track from the other switch
+BUMPER = "bumper"       # in a run hint, in place of a switch: the track end of a track from the other switch
+RUN_HINTS = {"min_cells": 3, "shorten": 2}      # the run hints, and how many fixed fields each starts with
 
 
 def at_bumper(nodes, n):
@@ -60,22 +61,22 @@ def at_bumper(nodes, n):
 
 
 def bumper_hint(kind, hint):
-    """The switch of a `shorten` hint for a track from it to a bumper, ["20", "bumper"]; None for any other hint."""
+    """The switch of a run hint for a track from it to a bumper, ["20", "bumper"]; None for any other hint."""
     a, b = str(hint[0]), str(hint[1])
-    if kind != "shorten" or (a == BUMPER) == (b == BUMPER):
+    if kind not in RUN_HINTS or (a == BUMPER) == (b == BUMPER):
         return None
     return b if a == BUMPER else a
 
 
 def hint_leg(hint):
-    """The leg a `shorten` hint for a track to a bumper picks, ["20", "bumper", {"leg": "B"}]; None when it picks none."""
+    """The leg a run hint for a track to a bumper picks, ["20", "bumper", {"leg": "B"}]; None when it picks none."""
     return next((t["leg"] for t in hint[2:] if isinstance(t, dict)), None)
 
 
 def mark_relabelled(nodes, opts):
     """Mark each junction whose plan part number is now the drawn label of another one of `nodes` (an input's whole
-    graph): a `shorten` hint for a track to a bumper with that number means the other one."""
-    if any(bumper_hint("shorten", h) for h in opts.get("shorten") or ()):
+    graph): a run hint for a track to a bumper with that number means the other one."""
+    if any(bumper_hint(kind, h) for kind in RUN_HINTS for h in opts.get(kind) or ()):
         drawn = {n: drawn_labels(d) for n, d in nodes.items() if d["kind"] in JUNCTION}
         for n in drawn:
             if any(nodes[n].get("alias") in labels for m, labels in drawn.items() if m != n):
@@ -134,18 +135,39 @@ def check_shorten(opts, where):
             raise SchematicError(f"{where}: shorten {hint!r} names no switch: give the one the track to the bumper leaves")
 
 
+def check_min_cells(opts, where):
+    """Stop, before any layout, on a `min_cells` hint for a track to a bumper, [switch, "bumper", columns], or one that
+    picks a leg, that is not written so. Hints between two switches are read as they always were."""
+    for hint in opts.get("min_cells") or ():
+        if not isinstance(hint, (list, tuple)) or len(hint) < 2:
+            continue
+        legs, ends = [v for v in hint if isinstance(v, dict)], (str(hint[0]), str(hint[1]))
+        if BUMPER not in ends and not legs:
+            continue
+        said = f"{where}: min_cells {list(hint)!r}"
+        if ends == (BUMPER, BUMPER):
+            raise SchematicError(f"{said} names no switch: give the one the track to the bumper leaves")
+        if BUMPER not in ends:
+            raise SchematicError(f"{said}: only a hint with \"bumper\" picks a leg; between two switches list the tracks by name")
+        n = hint[2] if len(hint) > 2 else None
+        if isinstance(n, bool) or not isinstance(n, int) or n < 1:
+            raise SchematicError(f"{said}: the third field is the number of columns, 1 or more, as [switch, \"bumper\", 5]")
+        if len(legs) > 1 or any(set(v) != {"leg"} or v["leg"] not in ("A", "B", "C", "D") for v in legs):
+            raise SchematicError(f"{said}: a leg is picked once, as {{\"leg\": \"B\"}}, A to D (A points, B straight, C diverging)")
+
+
 def hint_applies(kind, hint, sid, s, nodes):
     """Whether a `min_cells` or `shorten` hint reaches this strand; the layout and the check both use this."""
     a, b = str(hint[0]), str(hint[1])
-    names = hint_tracks(hint, 3 if kind == "min_cells" else 2)
+    names = hint_tracks(hint, RUN_HINTS[kind])
     if names and not names & strand_names(s):
         return False
     u, v = s["src"][0], s["dst"][0]
+    if switch := bumper_hint(kind, hint):
+        found = bumper_leg(s, nodes, switch) if u in nodes and v in nodes else None
+        return found is not None and hint_leg(hint) in (None, found[1])
     if kind == "shorten":
         ends_ = refs(nodes, u) | refs(nodes, v) if u in nodes and v in nodes else set()
-        if switch := bumper_hint(kind, hint):
-            found = bumper_leg(s, nodes, switch)
-            return found is not None and hint_leg(hint) in (None, found[1])
         return a in ends_ and b in ends_
     e0, e1 = s["ends"]
     if not ((a in refs(nodes, e0) and b in refs(nodes, e1)) or (a in refs(nodes, e1) and b in refs(nodes, e0))):
@@ -157,14 +179,13 @@ def check_run_hints(bands, opts):
     """Once per input, over all its bands: a run hint must reach exactly the tracks it means. Stops on a hint
     that reaches nothing (a renamed or removed switch), on one without track names that reaches two tracks
     (parallel tracks, two stubs off one switch), and on a listed track it does not reach."""
-    for kind in ("min_cells", "shorten"):
+    for kind, n_fixed in RUN_HINTS.items():
         for hint in opts.get(kind) or ():
-            n_fixed = 3 if kind == "min_cells" else 2
             hit, names = {}, hint_tracks(hint, n_fixed)
             for band in bands:
                 nodes = band["nodes"]
                 for sid, s in band["strands"].items():
-                    legs = [t for t in hint[n_fixed:] if kind == "shorten" and isinstance(t, dict)]
+                    legs = [t for t in hint[n_fixed:] if isinstance(t, dict)]
                     if hint_applies(kind, [*hint[:n_fixed], *legs], sid, s, nodes):      # by its switches (and leg) alone
                         hit.setdefault(s["edge"], set()).update(strand_names(s) or {f'unnamed {s["cm"]:.0f} cm'})
             label = f"{kind} {list(hint)}"
@@ -180,8 +201,9 @@ def check_run_hints(bands, opts):
                                         if switch else ""))
             if not names and len(hit) > 1:
                 if switch:
+                    after = "the columns" if kind == "min_cells" else '"bumper"'
                     raise SchematicError(f"{label} reaches {len(hit)} tracks ({'; '.join(bumper_tracks(bands, switch))}); list "
-                                         "the ones it is for after \"bumper\", or pick one by its leg, as {\"leg\": \"B\"}")
+                                         f"the ones it is for after {after}, or pick one by its leg, as {{\"leg\": \"B\"}}")
                 raise SchematicError(f"{label} reaches {len(hit)} tracks ({', '.join(sorted(min(v) for v in hit.values()))}); "
                                      "list the tracks it is for after the switches, or name a switch nearer the one you mean")
 
@@ -211,7 +233,7 @@ def bumper_tracks(bands, switch):
 
 
 def no_bumper(bands, switch, leg=None):
-    """Why a `shorten` hint for a track from `switch` (on `leg`) to a bumper reaches none, naming the switch and its
+    """Why a run hint for a track from `switch` (on `leg`) to a bumper reaches none, naming the switch and its
     other ends."""
     if tracks := bumper_tracks(bands, switch):
         return f"switch {switch} has no track to a bumper on leg {leg} (its tracks to a bumper: {'; '.join(tracks)})"
@@ -255,12 +277,15 @@ def run_cells(nodes, strands, R, sid, opts, ladder, long=True, spare=True):
     if any(not bumper_hint("shorten", h_) for h_ in hints):     # to a bumper the name keeps its room: stubs side by side
         h = 0                                                   # have no other place for theirs
     for hint in opts.get("min_cells", ()):              # owner's hint: give this run at least so many cells
-        if hint_applies("min_cells", hint, sid, s, nodes):
+        if not bumper_hint("min_cells", hint) and hint_applies("min_cells", hint, sid, s, nodes):
             h = max(h, hint[2])
     h += opts.get("_room", {}).get(s["edge"], 0)     # R12: cells claimed by labels that found no free position
     if nodes[u]["kind"] == "end" or nodes[v]["kind"] == "end":
         marked = any(nodes[t].get("sub") not in (None, "bumper") for t in (u, v))   # a helix, a cut, an arrow
         h = max(h, 1) + (1 if spare or marked else 0)
+        for hint in opts.get("min_cells", ()):          # to a bumper: the columns said are the whole level run
+            if bumper_hint("min_cells", hint) and hint_applies("min_cells", hint, sid, s, nodes):
+                h = max(h, hint[2])
     if (su or sv) and not ({u, v} & ladder) and (points_on_straight(nodes, srow, nrow, s["src"])
                                                 or points_on_straight(nodes, srow, nrow, s["dst"])):
         h = max(h, 1)               # a track sloping into a switch's points runs level a cell first, so the points

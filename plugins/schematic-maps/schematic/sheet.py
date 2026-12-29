@@ -127,6 +127,8 @@ def build_input(graph, name, opts, tracks, log, milepost=None, prepared=None):
     mirror.check_labels(g["nodes"], opts, name)         # `mirror`
     along.check_labels(g["nodes"], opts, name)          # and `column_offset`
     columns.mark_relabelled(g["nodes"], opts)
+    draw.check_number_sides(g["nodes"], opts, name)     # `switch_number_side`
+    columns.check_min_cells(opts, name)                 # `min_cells` to a bumper
     columns.check_shorten(opts, name)                   # `shorten`: its shape; check_run_hints says what it reaches
     rail = {}
     if opts.get("main_route") and (opts.get("facing_letters") or opts.get("direction_arrows")):
@@ -371,7 +373,8 @@ def solve(inputs, data, preferences=True, hints=False):
         step = mileposts.choose_step(per, optlist[-1])
         for o in optlist:
             o["_mp_step"] = step
-        logs[-1].append(f"mileposts: every {step:g} mile")
+        own = (mileposts.preference(optlist[-1]) or {}).get("band_step", {})
+        logs[-1].append(f"mileposts: every {step:g} mile" + "".join(f", {k} every {v:g}" for k, v in own.items()))
         shown[-1].append(logs[-1][-1])
     grown = []
     best = full = None

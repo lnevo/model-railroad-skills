@@ -16,7 +16,7 @@ from .core import JUNCTION, SchematicError, shown_name
 
 DETAIL_REACH = 2.0          # cells of a leaving track that stay on the sheet
 DETAIL_SCALE = 2.0          # the most a detail sheet is enlarged beyond the overall sheet's drawing size
-KEEP_SETTINGS = ("band_legend", "track_arrows", "rotate_bands")     # band settings that carry over to the detail
+KEEP_SETTINGS = ("band_legend", "track_arrows", "rotate_bands", "connector_side")     # band settings that carry over to the detail
 
 
 def find_band(bands, members):

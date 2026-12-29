@@ -24,7 +24,11 @@ def band_key(title):
 
 
 BAND_SETTINGS = ("band_legend", "track_arrows", "rotate_bands", "band_cell", "band_align", "band_shift",
-                 "band_width", "band_order")      # settings that name bands by their key
+                 "band_width", "band_order", "title_align", "connector_side")      # settings that name bands by their key
+
+PAGE_LEFT = 40              # where the widest band starts, and with it the titles of the bands: the page's left margin
+TITLE_ALIGN = ("band", "margin")
+CONNECTOR_SIDE = ("auto", "beside", "above", "below")
 
 LEGENDS = {"normal": {"west": "left"}, "reversed": {"west": "right"}, "none": None}
 
@@ -54,6 +58,17 @@ def band_legend(opts, title):
         raise SchematicError(f"band_legend for {band_key(title)}: west is left or right and show is both, "
                              f"west or east, not {spec!r}")
     return west, show
+
+
+def band_word(opts, name, title, words):
+    """The word that the setting `name` ({band: word}) gives this band, the first of `words` where it gives none."""
+    given = opts.get(name) or {}
+    if not isinstance(given, dict):
+        raise SchematicError(f"{name} must be an object of band to word, as {{\"Upper\": \"{words[1]}\"}}, not {given!r}")
+    word = given.get(band_key(title), words[0])
+    if word not in words:
+        raise SchematicError(f"{name} for {band_key(title)} must be {', '.join(words[:-1])} or {words[-1]}, not {word!r}")
+    return word
 
 
 def legend_texts(opts, west, show):
@@ -197,6 +212,12 @@ def tag_room(band, title, opts, X, bars, turned):
     return push["above"], push["below"], title_room
 
 
+def title_at(opts, title, x):
+    """The options to draw a band with where the page's left margin is at `x`: with `title_align` "margin" its title
+    stands there. A band that is only measured is drawn without, its title at its own first column."""
+    return dict(opts, _title_x=x) if band_word(opts, "title_align", title, TITLE_ALIGN) == "margin" else opts
+
+
 def draw_band(band, title, opts, top, left):
     cell, rowh = opts["cell"], opts["rowh"]
     cell = opts.get("band_cell", {}).get(band_key(title), cell)      # a band can be stretched along its length
@@ -214,7 +235,12 @@ def draw_band(band, title, opts, top, left):
     turned = band_key(title) in opts.get("rotate_bands", ())
     pre = opts.get("precomputed", {})              # a detail sheet is handed the whole band's counts
     totals = pre["totals"] if "totals" in pre else capacity.station_totals(band, opts, x, turned)
-    bars = plan_bars(band, opts, X, totals, turned)
+    drawn = paths(band)
+    close = close_bars(band, opts, X, drawn, turned)
+    out_top = max([c[5] + bar_reach(c[0], totals) - (c[4] - y0) * rowh for c in close if c[1] == "top"], default=0)
+    out_low = max([c[5] + bar_reach(c[0], totals) + (c[4] - max(srow.values())) * rowh for c in close if c[1] == "bottom"],
+                  default=0)
+    bars = plan_bars(band, opts, X, totals, turned, close, {"top": out_top, "bottom": out_low})
     lane_h = 40 if totals else 30
     n_top = 1 + max((b[4] for b in bars if b[1] == "top"), default=-1)
     if turned:       # the turn brings the bars below the tracks to the top, where the title is: keep room on that side too
@@ -222,6 +248,7 @@ def draw_band(band, title, opts, top, left):
     shift = 42 + (n_top - 1) * lane_h if n_top else 0       # room above the first track for the bars on top
     push_top, push_bottom, title_room = tag_room(band, title, opts, X, bars, turned)
     shift += max(push_top, push_bottom if turned else 0) if n_top else title_room
+    shift = max(shift, (max(out_top, out_low) if turned else out_top) - TITLE_CLEAR)        # a close bar past the first row
 
     def Y(r):
         return top + 30 + lead + shift + (r - y0) * rowh
@@ -251,10 +278,9 @@ def draw_band(band, title, opts, top, left):
             label(xl, top + 4, txt, 11, anchor="start", weight="bold", extra='letter-spacing="1.5"', fixed=True)
             xl += labels.text_width(txt, 11, "bold", 1.5) + 24
     if title:
-        label(left, top + 4 + lead, title.upper(), 12, anchor="start", weight="bold", extra='letter-spacing="1.5"',
-              fixed=True)
+        label(opts.get("_title_x", left), top + 4 + lead, title.upper(), 12, anchor="start", weight="bold",
+              extra='letter-spacing="1.5"', fixed=True)
 
-    drawn = paths(band)
     cars = pre["cars"] if "cars" in pre else capacity.counts(band, opts)    # yard and stub tracks: cars each holds
     for k, pts in drawn.items():
         s = strands.get(k)
@@ -278,12 +304,13 @@ def draw_band(band, title, opts, top, left):
             P.ask("track", shown, opts["name_px"], cands, spacing=0.4, room=[k] if can_grow(band, k) else [],
                   emit=lambda xy, t=shown: label(xy[0], xy[1], t, opts["name_px"], anchor=xy[2],
                                                                extra='letter-spacing="0.4"'))
-    if opts.get("_mp_step") and band.get("mp"):         # mileposts: a diamond on a stalk, the count above or below it
+    mp_step = mileposts.band_step(opts, band_key(title))
+    if mp_step and band.get("mp"):                      # mileposts: a diamond on a stalk, the count above or below it
         for sid in sorted(strands):
             if sid in diag:
                 continue
             pts = [(X(c), Y(r)) for c, r in drawn[sid]]
-            for spot, value in mileposts.placed(band, sid, opts["_mp_step"], pts):
+            for spot, value in mileposts.placed(band, sid, mp_step, pts):
                 mileposts_mark(P, svg, label, spot, mileposts.number(value),
                                [sid] if can_grow(band, sid) else [], opts["main_w"] / 2 + 1.5)
     if opts.get("direction_arrows") and not turned:   # a band that runs east to the left somewhere: an arrow per main run
@@ -308,6 +335,7 @@ def draw_band(band, title, opts, top, left):
         P.ask("track", ARROWS[way] * 2, 11, cands, weight="bold", room=[k for k in run if can_grow(band, k)],
               emit=lambda xy, w=way: arrow_mark(svg, P, xy, w, 11))
     switch_numbers, switch_strands = {}, {}
+    number_side = number_sides(opts)
     for n, d in nodes.items():
         if d["kind"] == "switch":
             up, lo = legs(nodes, n)
@@ -316,12 +344,15 @@ def draw_band(band, title, opts, top, left):
             high = up in diag and nrow[other_end(strands, up, n)] < a_row or up not in diag and srow[up] < a_row
             dy = -7 if low and not high else 13
             xs, ys, sg_ = X(x[n]), Y(a_row), d["sig"] or 1
-            mine = [(xs + ddx * sg_, ys + ddy, "middle") for ddy in (dy, 20 - dy)
-                    for ddx in (-7, 0, -13, 7, 13, -19)]
             lab = d.get("label") or ""
+            dys = (dy, 20 - dy)
+            if held := number_side.get(lab) or number_side.get(lab.rstrip("*")):
+                dys = (-7 if (held == "above") != turned else 13,)         # as the reader sees it, also on a turned band
+            mine = [(xs + ddx * sg_, ys + ddy, "middle") for ddy in dys
+                    for ddx in (-7, 0, -13, 7, 13, -19)]
             base, star = (lab[:-1], "*") if lab.endswith("*") else (lab, "")
             shown = base + d.get("facing", "") + star             # R or L: which way the points face, when asked for
-            switch_numbers.setdefault(shown, []).append((xs, ys, mine))
+            switch_numbers.setdefault(shown, []).append((xs, ys, mine, held))
             points = d["ins"].get("A") or d["outs"].get("A")     # the number sits by the points: that track grows
             switch_strands.setdefault(shown, set()).update(q for q in (points,) if can_grow(band, q))
         elif d["kind"] == "dx":
@@ -375,12 +406,18 @@ def draw_band(band, title, opts, top, left):
                 P.box((xe + 9 * dirx - 9, ye - 9, xe + 9 * dirx + 9, ye + 9))
                 label(xe + 9 * dirx, ye + 3.5, d["label"], 10, weight="bold")
                 cx_, txt = xe + 9 * dirx, "TO " + d["to"].upper()      # under the circle, or above it, or beside it
-                P.ask("connector", txt, 6, [(cx_, ye + 19, "middle"), (cx_, ye - 12, "middle"),
-                                            (cx_ + 11 * dirx, ye + 19, "start" if dirx == 1 else "end"),
-                                            (cx_ - 11 * dirx, ye + 19, "end" if dirx == 1 else "start"),
-                                            (cx_, ye + 29, "middle"), (cx_, ye - 21, "middle"),
-                                            (cx_ + 11 * dirx, ye - 12, "start" if dirx == 1 else "end"),
-                                            (cx_ - 11 * dirx, ye - 12, "end" if dirx == 1 else "start")],
+                spots = [(cx_, ye + 19, "middle"), (cx_, ye - 12, "middle"),
+                         (cx_ + 11 * dirx, ye + 19, "start" if dirx == 1 else "end"),
+                         (cx_ - 11 * dirx, ye + 19, "end" if dirx == 1 else "start"),
+                         (cx_, ye + 29, "middle"), (cx_, ye - 21, "middle"),
+                         (cx_ + 11 * dirx, ye - 12, "start" if dirx == 1 else "end"),
+                         (cx_ - 11 * dirx, ye - 12, "end" if dirx == 1 else "start")]
+                want = band_word(opts, "connector_side", title, CONNECTOR_SIDE)
+                if want == "beside":            # past the circle, on the side the track ends toward, level with its letter
+                    spots = [(cx_ + 12 * dirx, ye + 2.2, "start" if dirx == 1 else "end")]
+                elif want != "auto":            # as the reader sees it, also on a turned band
+                    spots = [s for s in spots if (s[1] < ye) == ((want == "above") != turned)]
+                P.ask("connector", txt, 6, spots,
                       emit=lambda xy, t=txt: label(xy[0], xy[1], t, 6, anchor=xy[2]))
             elif d.get("sub") in ("open", "cut"):       # a cut end (a part not drawn) shows the track goes on
                 if opts.get("show_limits"):        # a limit bracket must not land on the arrowhead
@@ -416,25 +453,19 @@ def draw_band(band, title, opts, top, left):
         yb = bottom + 34 + push_bottom + lane * lane_h if side == "bottom" else Y(y0) - 34 - push_top - lane * lane_h
         bracket(svg, P, f"M{a:.1f},{yb - 6 * sign} L{a:.1f},{yb} L{b:.1f},{yb} L{b:.1f},{yb - 6 * sign}",
                 [(a, yb - 6 * sign), (a, yb), (b, yb), (b, yb - 6 * sign)])
-        if side == "bottom":
-            label((a + b) / 2, yb + 14, name.upper(), 12, weight="bold", extra='letter-spacing="1"')
-            if totals.get(name):
-                label((a + b) / 2, yb + 25, f"{totals[name]} CARS", 8, extra='letter-spacing="0.5"')
-        else:                               # on top the name is nearest the bar and the count outside it
-            label((a + b) / 2, yb - 7, name.upper(), 12, weight="bold", extra='letter-spacing="1"')
-            if totals.get(name):
-                label((a + b) / 2, yb - 21, f"{totals[name]} CARS", 8, extra='letter-spacing="0.5"')
+        bar_words(label, name, totals, side, (a + b) / 2, yb)
+    draw_close_bars(close, totals, Y, svg, label, P, band, drawn, X)
     lows = [b[4] for b in bars if b[1] == "bottom"]
-    bottom += 34 + push_bottom + (1 + max(lows)) * lane_h if lows else 0
+    bottom = max(bottom + out_low, bottom + (34 + push_bottom + (1 + max(lows)) * lane_h if lows else 0))
     if opts.get("signals"):
         draw_signals(band, drawn, opts, X, Y, svg, label, P)
     for num, spots in switch_numbers.items():      # a crossover's two halves share one number, printed once
         cands = []
-        if len(spots) == 2:
-            (x1, y1, _), (x2, y2, _) = spots
+        if len(spots) == 2 and not spots[0][3]:         # held above or below: over or under one of the halves
+            (x1, y1, *_), (x2, y2, *_) = spots
             mx, my = (x1 + x2) / 2, (y1 + y2) / 2
             cands += [(mx + 6, my + 3, "start"), (mx - 6, my + 3, "end")]
-        for _, _, mine in spots:
+        for _, _, mine, _ in spots:
             cands += mine
         P.ask("switch", num, opts["num_px"], cands, weight="bold", room=sorted(switch_strands.get(num, ())),
               emit=lambda xy, t=num: label(xy[0], xy[1], t, opts["num_px"], anchor=xy[2], weight="bold"))
@@ -472,29 +503,124 @@ def draw_band(band, title, opts, top, left):
     return svg + text, X(max(x.values())) + 110, bottom - top + 14
 
 
-def plan_bars(band, opts, X, totals, turned=False):
+TITLE_CLEAR = 22            # how far past the first row a station bar may reach before the rows are moved down
+
+
+def number_sides(opts):
+    """The `switch_number_side` preference, {switch label: "above" or "below"}, its shape checked."""
+    got = opts.get("switch_number_side")
+    if got is None:
+        return {}
+    if not isinstance(got, dict):
+        raise SchematicError(f"switch_number_side must be an object of switch label to side, as {{\"20\": \"above\"}}, not {got!r}")
+    for label, side in got.items():
+        if side not in ("above", "below"):
+            raise SchematicError(f"switch_number_side for switch {label}: the side must be above or below, not {side!r}")
+    return got
+
+
+def check_number_sides(nodes, opts, where):
+    """Stop when `switch_number_side` names no switch of `nodes`, an input's whole graph; `where` is its name."""
+    have = {(d.get("label") or "").rstrip("*") for d in nodes.values() if d["kind"] == "switch"}
+    lost = sorted(k for k in number_sides(opts) if k.rstrip("*") not in have)
+    if lost:
+        raise SchematicError(f"{where}: switch_number_side names switch {', '.join(lost)}, which this input does not have "
+                             "(a switch number, as drawn; a double crossover's stands over its middle)")
+
+
+def bar_span(band, e, X):
+    """(left x, right x) of a station's bar: over its switches and the whole of the tracks it lists that touch them;
+    None when the band has none of its switches."""
+    nodes, strands, x = band["nodes"], band["strands"], band["x"]
+    xs = [X(x[n]) for n, d in nodes.items() if d["kind"] == "switch" and d["label"] in e["switches"]]
+    if not xs:
+        return None
+    xs += [X(x[n]) for sid in stations.listed_strands(band, e)
+           for n in (strands[sid]["src"][0], strands[sid]["dst"][0]) if n in x]
+    return min(xs) - 10, max(xs) + 10
+
+
+def bar_reach(name, totals):
+    """How far a station's name, and its car count when it has one, reach beyond its bar."""
+    return 28 if totals.get(name) else 17
+
+
+def close_bars(band, opts, X, drawn, turned=False):
+    """[(station, side, left x, right x, row, gap)] of the bars that stand close to the tracks (stations.py, `at` tracks
+    or span): `gap` units beyond `row`. `side` is the side as laid out, as plan_bars gives it."""
+    out = []
+    for name, e in stations.entries(opts).items():
+        ends = bar_span(band, e, X) if e["at"] != "band" else None
+        if ends is None:
+            continue
+        a, b = ends
+        side = e["side"] if not turned else {"top": "bottom", "bottom": "top"}[e["side"]]
+        rows = stations.own_rows(band, e, drawn) if e["at"] == "tracks" else [
+            r for pts in drawn.values() for p, q in zip(pts, pts[1:]) for r in rows_within(p, q, X, a, b)]
+        out.append((name, side, a, b, min(rows) if side == "top" else max(rows), e["gap"]))
+    return out
+
+
+def rows_within(p, q, X, a, b):
+    """The rows at the two ends of the part of a drawn line p to q (column, row) that lies between a and b across the
+    page; empty when none does."""
+    (x1, r1), (x2, r2) = sorted(((X(p[0]), p[1]), (X(q[0]), q[1])))
+    lo, hi = max(a, x1), min(b, x2)
+    if lo > hi:
+        return []
+    return [r1, r2] if x1 == x2 else [r1 + (r2 - r1) * (v - x1) / (x2 - x1) for v in (lo, hi)]
+
+
+def draw_close_bars(close, totals, Y, svg, label, P, band, drawn, X):
+    """The bars of close_bars, with their names and car counts beyond them. A bar that would lie on a track stops, with
+    the station's name: only its `gap` can clear it. What its name lands on is a label fault, as any label's."""
+    for name, side, a, b, row, gap in close:
+        sign = 1 if side == "bottom" else -1
+        yb = Y(row) + sign * gap
+        for pts in drawn.values():
+            for p, q in zip(pts, pts[1:]):
+                at = [Y(r) for r in rows_within(p, q, X, a, b)]
+                if at and min(at) < max(yb, yb - 6 * sign) + 1 and max(at) > min(yb, yb - 6 * sign) - 1:
+                    raise SchematicError(f"station_side for {name}: its bar, {gap:g} from its row, would lie on a track; give it "
+                                         "another gap, or at span to stand beyond every track over its length")
+        bracket(svg, P, f"M{a:.1f},{yb - 6 * sign:.1f} L{a:.1f},{yb:.1f} L{b:.1f},{yb:.1f} L{b:.1f},{yb - 6 * sign:.1f}",
+                [(a, yb - 6 * sign), (a, yb), (b, yb), (b, yb - 6 * sign)])
+        bar_words(label, name, totals, side, (a + b) / 2, yb)
+
+
+def bar_words(label, name, totals, side, mid, yb):
+    """A station's name beyond its bar at `yb`, and beyond that its car count when it has one."""
+    dy, dc = (14, 25) if side == "bottom" else (-7, -21)        # the name is nearest the bar and the count outside it
+    label(mid, yb + dy, name.upper(), 12, weight="bold", extra='letter-spacing="1"')
+    if totals.get(name):
+        label(mid, yb + dc, f"{totals[name]} CARS", 8, extra='letter-spacing="0.5"')
+
+
+def plan_bars(band, opts, X, totals, turned=False, close=(), out=None):
     """[(station, side, left x, right x, lane)] for each station bar. A bar spans its switches, and the whole of
     the tracks it lists that touch its switches; bars that overlap along the band stack in lanes, on each side
     separately. `side` is the side as drawn, so on a band turned end for end the bar is laid out on the opposite side
-    and the turn brings it to the side asked for."""
-    nodes, strands, x = band["nodes"], band["strands"], band["x"]
+    and the turn brings it to the side asked for. A bar that stands close to the tracks is close_bars'; one of those
+    that reaches past the outermost row (`out`: how far, by side) keeps the first lane clear over its length."""
     lanes = {"top": [], "bottom": []}
-    out = []
+    for _, side, a, b, *_ in close:
+        if out[side] > TITLE_CLEAR:
+            lanes[side] = lanes[side] or [[]]
+            lanes[side][0].append((a - 30, b + 30))
+    found = []
     for name, e in stations.entries(opts).items():
-        xs = [X(x[n]) for n, d in nodes.items() if d["kind"] == "switch" and d["label"] in e["switches"]]
-        if not xs:
+        ends = bar_span(band, e, X) if e["at"] == "band" else None
+        if ends is None:
             continue
-        xs += [X(x[n]) for sid in stations.listed_strands(band, e)
-               for n in (strands[sid]["src"][0], strands[sid]["dst"][0]) if n in x]
-        a, b = min(xs) - 10, max(xs) + 10
+        a, b = ends
         side = e["side"] if not turned else {"top": "bottom", "bottom": "top"}[e["side"]]
         taken = lanes[side]
         lane = next((i for i, used in enumerate(taken) if all(b < p or a > q for p, q in used)), len(taken))
         if lane == len(taken):
             taken.append([])
         taken[lane].append((a - 30, b + 30))
-        out.append((name, side, a, b, lane))
-    return out
+        found.append((name, side, a, b, lane))
+    return found
 
 
 def bracket(svg, P, d, pts, w=1.4):
@@ -953,7 +1079,7 @@ def left_of(opts, key, w, total_w):
     """Where a band `w` wide starts on a page `total_w` wide when it is not folded, by its band_align and band_shift."""
     room = total_w - 120 - w
     side = opts.get("band_align", {}).get(key, "centre")
-    return 40 + {"left": 0, "right": room}.get(side, room / 2) + opts.get("band_shift", {}).get(key, 0)
+    return PAGE_LEFT + {"left": 0, "right": room}.get(side, room / 2) + opts.get("band_shift", {}).get(key, 0)
 
 
 def page_places(bands, opts):
@@ -1051,11 +1177,12 @@ def page_svg(bands, opts):
             if centred:
                 left = 0
             start = left
-            part, _, _ = draw_band(band, title, o, y, left)
+            part, _, _ = draw_band(band, title, o if centred else title_at(o, title, PAGE_LEFT), y, left)
             body += part
         else:
             if i not in once:
-                once[i] = draw_band(band, title, o, 0, 0)[0]
+                margin = PAGE_LEFT - fold.ROW_LEFT - fold.shift_of(opts, band_key(title))      # as the first row sees it
+                once[i] = draw_band(band, title, title_at(o, title, margin), 0, 0)[0]
             s, e = seg
             first, last = s is None, e is None
             s0 = 0.0 if first else s
@@ -1068,7 +1195,8 @@ def page_svg(bands, opts):
             body.append("</g></g>")
             if number:                         # the title again at the head of a continued row
                 lead = 18 if band_legend(o, title) else 0
-                body.append(f'<text x="{start:.1f}" y="{y + 4 + lead:.1f}" font-size="12" font-weight="bold" '
+                at = title_at(o, title, PAGE_LEFT).get("_title_x", start)
+                body.append(f'<text x="{at:.1f}" y="{y + 4 + lead:.1f}" font-size="12" font-weight="bold" '
                             f'letter-spacing="1.5" fill="#000" stroke="none">{escape(title.upper())} (CONTINUED)</text>')
             fold.arrows(body, infos[i], o, y, seg, number, count, start)
         if "_placed" in opts:                  # where each row of the page stands: (band, start, its part of the band, cell, turned)
