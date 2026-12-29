@@ -283,6 +283,7 @@ def build_bands(inputs, optlist, log):
     labels = track_labels(optlist, [n for _, n in inputs])
     declared = [v for o in optlist for v in o.get("helix", {}).values()]
     prepared = [prepare(g, o, helix_order(declared, optlist[-1])) for (g, _), o in zip(inputs, optlist)]
+    log += stations.from_layers(prepared, optlist, [n for _, n in inputs])
     check_turnbacks(prepared, optlist, [n for _, n in inputs])
     check_track_labels(prepared, labels)
     align.check(prepared, optlist, [n for _, n in inputs])
@@ -344,7 +345,6 @@ def retitle(sheet, inputs, data, preferences, hints):
 def solve(inputs, data, preferences=True, hints=False):
     """build without the cache."""
     optlist = page_options(inputs, data, preferences, hints)
-    stations.check(optlist)
     for o in optlist[:-1]:
         o["helix_style"] = optlist[-1].get("helix_style", "box")
     optlist[-1].setdefault("helix_style", "box")
@@ -358,6 +358,8 @@ def solve(inputs, data, preferences=True, hints=False):
             o["mileposts"] = pref
     posts = [None] * len(inputs)
     prepared = [prepare(g, o, tracks) for (g, _), o in zip(inputs, optlist)]
+    made = stations.from_layers(prepared, optlist, [n for _, n in inputs])      # `station_layers`
+    stations.check(optlist)
     check_turnbacks(prepared, optlist, [n for _, n in inputs])
     check_track_labels(prepared, labels)
     align.check(prepared, optlist, [n for _, n in inputs])
@@ -380,7 +382,7 @@ def solve(inputs, data, preferences=True, hints=False):
     best = full = None
     for rnd in range(ROOM_ROUNDS + 1):
         # R12: a label with no free position claims a cell on its track, and that input is laid out again.
-        sheet = Sheet(in_order(per, optlist), optlist[-1], [line for lg in shown for line in lg] + grown)
+        sheet = Sheet(in_order(per, optlist), optlist[-1], made + [line for lg in shown for line in lg] + grown)
         sheet.svg()
         left = sum(len(band.get("unplaced", ())) for bands in per for _, band, _ in bands)
         if best is not None and left >= best[0]:

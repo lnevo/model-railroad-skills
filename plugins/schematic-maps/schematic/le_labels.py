@@ -1698,7 +1698,7 @@ def _stations(P, L, bi, title, bopts, size, gap):
     slide = sorted(range(-STATION_SLIDE, STATION_SLIDE + 1, STEP), key=lambda d: (abs(d), d))
     out = []
     for name, e in entries.items():
-        xs = [x for sw in e["switches"] for x in by_label.get(str(sw), ())]
+        xs = [x for sw in e["switches"] for x in by_label.get(str(sw).rstrip("*"), ())]
         if not xs:
             P.log.append(f"{title}: station {name}: none of its switches ({', '.join(e['switches'])}) is drawn, so "
                          "its name is not placed")

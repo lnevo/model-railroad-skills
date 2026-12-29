@@ -19,10 +19,16 @@ entry's own `side`. A side may also be an object, for a bar that stands inside t
     gap    how far from that track the bar stands, in drawing units (rows are 28 apart), GAP without it
 
 Stations may overlap: a switch may be in two of them. The track scope may also be given by name, `station_tracks: {name: [tracks]}`, a layer 1 key that survives a later layer writing the station as a plain list.
+
+`station_layers` makes stations from the plan's layers instead of by hand: see `from_layers`.
 """
-from .core import SchematicError
+import fnmatch
+
+from .core import JUNCTION, SchematicError
 
 SIDES = ("top", "bottom")
+LAYERS_KEY = "station_layers"
+MADE = "_layer_stations"       # an input's options: the names of the stations from_layers added to it
 AT = ("band", "tracks", "span")
 GAP = 34            # how far a bar stands from the track it is beyond
 LEAST_GAP = 8       # a bar's ends reach 6 toward the track
@@ -56,6 +62,8 @@ def entries(opts):
     sides = opts.get("station_side") or {}
     scoped = opts.get("station_tracks") or {}
     out = {}
+    if not isinstance(opts.get("stations") or {}, dict):
+        raise SchematicError(f"stations must be an object of station name to switches, not {opts['stations']!r}")
     for name, e in (opts.get("stations") or {}).items():
         if isinstance(e, dict):
             unknown = set(e) - {"switches", "tracks", "side"}
@@ -80,10 +88,14 @@ def entries(opts):
 
 def check(all_opts):
     """Checks across every input's options: a `station_side` or `station_tracks` name must match a station in some
-    input, and a station defined in several inputs must have the same switches and tracks in each."""
+    input, and a station defined in several inputs must have the same switches and tracks in each. One made from
+    layers holds each input's own switches, so there only the names count."""
     seen = {}
     for o in all_opts:
         for name, e in entries(o).items():
+            if name in o.get(MADE, ()):
+                seen.setdefault(name, None)
+                continue
             key = (sorted(e["switches"]), None if e["tracks"] is None else sorted(e["tracks"]))
             if seen.setdefault(name, key) != key:
                 raise SchematicError(f"station {name} is defined differently in two inputs (switches or tracks)")
@@ -93,6 +105,104 @@ def check(all_opts):
             if unknown:
                 raise SchematicError(f"{key} names {', '.join(sorted(unknown))}, which is not a station "
                                      f"(stations: {', '.join(seen) or 'none'})")
+
+
+def layer_rule(opts, where):
+    """The `station_layers` preference as (patterns, name_after), or None without one: a layer name pattern (shell
+    wildcards, capitals count, as in a district map), a list of them, or {"match": either, "name_after": text}."""
+    given = opts.get(LAYERS_KEY)
+    if given is None:
+        return None
+    match, after = given, None
+    if isinstance(given, dict):
+        unknown = sorted(set(given) - {"match", "name_after"})
+        if unknown or "match" not in given:
+            raise SchematicError(f"{where}: {LAYERS_KEY} as an object needs `match` and may have `name_after`, not "
+                                 f"{', '.join(unknown) or 'nothing else'}")
+        match, after = given["match"], given.get("name_after")
+        if "name_after" in given and not (isinstance(after, str) and after):
+            raise SchematicError(f"{where}: {LAYERS_KEY}: name_after must be the text before the name, not {after!r}")
+    patterns = [match] if isinstance(match, str) else match
+    if not isinstance(patterns, list) or not patterns or not all(isinstance(p, str) and p.strip() for p in patterns):
+        raise SchematicError(f"{where}: {LAYERS_KEY} needs a layer name pattern or a list of them, not {match!r}")
+    return patterns, after
+
+
+def _layer_station(layer, after, where, log):
+    """The station a layer makes: its whole name, or what follows the first `after` in it."""
+    name = layer
+    if after is not None:
+        if after in layer:
+            name = layer.split(after, 1)[1]
+        else:
+            log.append(f"{where}: {LAYERS_KEY}: layer {layer!r} has no {after!r}, so its station takes the whole name")
+    if not name.strip():
+        raise SchematicError(f"{where}: {LAYERS_KEY}: layer {layer!r} leaves no station name after {after!r}")
+    return name.strip()
+
+
+def from_layers(prepared, optlist, names):
+    """Add to every input's `stations` one station for each layer its `station_layers` matches; returns the log lines.
+    A layer is a `district` of the graph with its edits applied (`prepared`), so switch numbers are the drawn ones. The
+    station holds the switches and double crossovers on the layer or, when it has track only, those at the ends of its
+    runs. Layers that give one name make one station, over all inputs; each input gets its own switches of it only,
+    since two inputs may use one number for different switches. A station the `stations` preference writes itself
+    stands."""
+    log, layers_of = [], {}
+    on, beside = {}, {}         # station -> {(input, switch number): kind}: on its layers, at the ends of their runs
+    asked = {}                                          # pattern -> [(input, its layers)] of the inputs that give it
+    for i, (g, opts, where) in enumerate(zip(prepared, optlist, names)):
+        rule = layer_rule(opts, where)
+        if rule is None:
+            continue
+        patterns, after = rule
+        N = g["nodes"]
+        here = sorted({d["district"] for d in [*N.values(), *g["edges"]] if d.get("district")})
+        for p in patterns:
+            asked.setdefault(p, []).append((where, here))
+        station = {n: _layer_station(n, after, where, log) for n in here
+                   if any(fnmatch.fnmatchcase(n, p) for p in patterns)}
+        for layer, name in station.items():
+            layers_of.setdefault(name, {})[layer] = None
+        found = [(on, station[d["district"]], d) for d in N.values()
+                 if d["kind"] in JUNCTION and d.get("district") in station]
+        found += [(beside, station[e["district"]], N[n]) for e in g["edges"] if e.get("district") in station
+                  for n in (e["u"], e["v"]) if N[n]["kind"] in JUNCTION]
+        for into, name, d in found:
+            if d.get("label"):
+                into.setdefault(name, {})[(i, str(d["label"]))] = d["kind"]
+            else:
+                log.append(f"{where}: {LAYERS_KEY}: a switch of station {name} has no number, so it is left out")
+    for p, of in asked.items():         # a sheet-wide key reaches every input, so a match in one of them will do
+        layers = sorted({n for _, here in of for n in here})
+        if not any(fnmatch.fnmatchcase(n, p) for n in layers):
+            raise SchematicError(f"{', '.join(w for w, _ in of)}: {LAYERS_KEY}: {p!r} matches no layer "
+                                 f"(layers with track: {', '.join(layers) or 'none'})")
+    if not layers_of:
+        return log
+    written = {name for o in optlist for name in entries(o)}
+    made = {}
+    for name, layers in sorted(layers_of.items()):
+        of = f"station {name} (layer {', '.join(layers)})"
+        switches = on.get(name) or beside.get(name)
+        if name in written:
+            log.append(f"{of}: written in `stations`, which stands")
+        elif not switches:
+            log.append(f"{of}: not made, no numbered switch is on the layer or at the end of its track")
+        else:
+            for i, label in switches:
+                made.setdefault(name, {}).setdefault(i, []).append(label)
+            held = made[name].items()
+            log.append(f"{of}: switches " + ", ".join(", ".join(sw) + (f" ({names[i]})" if len(held) > 1 else "")
+                                                      for i, sw in held)
+                       + ("" if name in on else ", which its track runs from")
+                       + ("" if "switch" in switches.values() else "; only double crossovers, which get no station bar"))
+    for i, opts in enumerate(optlist):
+        mine = {name: held[i] for name, held in made.items() if i in held}
+        if mine:
+            opts["stations"] = {**(opts.get("stations") or {}), **mine}
+            opts[MADE] = sorted(mine)
+    return list(dict.fromkeys(log))
 
 
 def members(opts):
