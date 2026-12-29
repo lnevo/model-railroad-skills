@@ -180,7 +180,7 @@ def branches(opts):
 
 def compute(graphs, optlist):
     """Per input graph (after its edits and main marks): {"edges": {edge id: (near node, count there, miles, u)},
-    "origin": node or None}. `optlist` is each input's merged options."""
+    "origin": node or None, "branch": {edges only `milepost_branches` counts}}. `optlist` is each input's merged options."""
     origin = _first(optlist, "milepost_origin")
     if not isinstance(origin, dict) or "switch" not in origin:
         raise SchematicError('mileposts need layer 1 milepost_origin: {"switch": "1", "milepost": 0.0}')
@@ -213,7 +213,7 @@ def compute(graphs, optlist):
             if max(cut) - min(cut) > CUT_TOLERANCE_CM:
                 raise SchematicError(f"helix track {name} is cut at different heights on its levels: {sorted(cut)}")
             lengths[name] = 0.0
-    tables = [{"edges": {}, "origin": None} for _ in graphs]
+    tables = [{"edges": {}, "origin": None, "branch": set()} for _ in graphs]
     adjs = [_adjacency(g) for g in graphs]
     inches = [edge_inches(g, capacity.measured(o)) for g, o in zip(graphs, optlist)]
     home = next(i for i, o in enumerate(optlist) if o.get("milepost_origin"))
@@ -265,6 +265,8 @@ def compute(graphs, optlist):
             at = known[(i, na)]
             for e, x, y in way:
                 m = edge_miles(inches[i][e["id"]], ratio)
+                if e["id"] not in tables[i]["edges"]:
+                    tables[i]["branch"].add(e["id"])
                 near, start_, m_, _u = tables[i]["edges"].setdefault(e["id"], (x, at, m, e["u"]))
                 at = start_ + m_ if near == x else start_       # a track counted before keeps its count, either way round
                 known.setdefault((i, y), at)
@@ -291,6 +293,30 @@ def local_span(sid, s):
     if sid.endswith(".1"):
         return (1.0, 0.5) if not src.startswith("turn:") else (0.5, 1.0)
     return (0.0, 1.0) if src == e0 else (1.0, 0.0)
+
+
+def edge_of(band, sid):
+    """The edge a strand is counted by in the band's table: its own, or the one it is half of."""
+    eid = band["strands"][sid]["edge"]
+    return eid[:-1] if eid not in band["mp"] and eid[-1:] in "xy" and eid[:-1] in band["mp"] else eid
+
+
+def leaves_origin(band, sid):
+    """Whether the count starts at one end of this drawn strand and rises along it."""
+    s, sp = band["strands"][sid], span(band, sid)
+    if sp is None or s.get("hidden") or abs(sp[1] - sp[0]) < EPS:
+        return False
+    return band.get("mp_origin") == (s["src"] if sp[0] <= sp[1] else s["dst"])[0]
+
+
+def shows_origin(band, sid):
+    """Whether the origin's own number goes on this strand, which leaves it: on the route's, and on a branch's only where
+    no strand of the route leaves the origin in this band as drawn, then on one of them."""
+    branch = band.get("mp_branch") or ()
+    if edge_of(band, sid) not in branch:
+        return True
+    others = [k for k in sorted(band["strands"]) if leaves_origin(band, k)]
+    return all(edge_of(band, k) in branch for k in others) and others[0] == sid
 
 
 def span(band, sid):
@@ -335,7 +361,7 @@ def ticks(band, sid, step):
     st = band["strands"][sid]
     low_end = st["src"][0] if a <= b else st["dst"][0]
     high_end = st["dst"][0] if a <= b else st["src"][0]
-    first = band.get("mp_origin") == low_end           # the count starts here: its own number is drawn too
+    first = band.get("mp_origin") == low_end and shows_origin(band, sid)    # the count starts here: its number is drawn too
     last = band.get("mp_origin") != high_end           # ...once, on the strand that leaves the origin
     out = []
     k = math.ceil(lo / step - EPS)

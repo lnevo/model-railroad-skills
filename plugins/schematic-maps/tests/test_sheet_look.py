@@ -11,7 +11,7 @@ from pathlib import Path
 
 import helpers
 import test_fold
-from schematic import detail, draw, fold, label_check, layout, mileposts, sheet
+from schematic import detail, draw, fold, label_check, labels, layout, mileposts, sheet
 from schematic.core import SchematicError
 
 
@@ -98,6 +98,10 @@ class Title(unittest.TestCase):
                            ({"connector_side": {"Attic": "beside"}}, "connector_side names Attic, which is not a band")):
             with self.subTest(prefs=prefs), self.assertRaisesRegex(SchematicError, msg):
                 built(**prefs)
+        band, title, o = next((b, t, dict(o)) for t, b, o in plain().bands if t.startswith("Upper"))
+        nodes = {n: dict(d, sub="bumper") if d.get("sub") == "link" else d for n, d in band["nodes"].items()}
+        with self.assertRaisesRegex(SchematicError, "connector_side for Upper must be"):      # no connector on it
+            draw.draw_band(dict(band, nodes=nodes), title, dict(o, connector_side={"Upper": "right"}), 0, 0)
 
 
 class Connector(unittest.TestCase):
@@ -139,6 +143,21 @@ class Numbers(unittest.TestCase):
             for side, dy in (("above", -7), ("below", 13)):
                 with self.subTest(label=label, side=side):
                     self.assertAlmostEqual(self.at(built(switch_number_side={label: side}), label), dy, places=1)
+
+    def test_a_star_names_a_moved_switch_only(self):
+        s = plain()
+        band, _ = level(s, "Lower")
+        self.assertEqual([d["label"] for d in band["nodes"].values() if "*" in (d.get("label") or "")], [])
+        with self.assertRaisesRegex(SchematicError, r"switch_number_side names switch 1\*, which this input does not have"):
+            built(switch_number_side={"1*": "below"})
+        edits = [dict(e, map=dict(e["map"], T10="1*")) if e["op"] == "relabel" else e for e in helpers.example.OVERRIDES["edits"]]
+        for key in ("1*", "1"):
+            for side, dy in (("above", -7), ("below", 13)):
+                with self.subTest(key=key, side=side):
+                    s = built({"edits": edits}, switch_number_side={key: side})
+                    self.assertAlmostEqual(self.at(s, "1*"), dy, places=1)
+        with self.assertRaisesRegex(SchematicError, r"names switch 1\* and switch 1, which are the same switch"):
+            built({"edits": edits}, switch_number_side={"1*": "below", "1": "below"})
 
     def test_what_cannot_be_read_stops(self):
         for value, msg in (({"1": "left"}, "switch_number_side for switch 1: the side must be above or below"),
@@ -192,6 +211,46 @@ class CloseBars(unittest.TestCase):
                     station_side={"One": {"side": "top", "at": "span"}, "Two": "top"}).svg()
         self.assertLess(texts(svg, "TWO")[0][1], texts(svg, "ONE")[0][1])
         self.assertEqual([f for f in label_check.check(svg)[0] if "ONE" in f or "TWO" in f], [])
+
+    def boxes(self, svg, *names):
+        """{station: (left, right, top, bottom)} of each bar with its name, on a sheet whose bars are all on top."""
+        out = {}
+        for name in names:
+            (x, y, _), = texts(svg, name.upper())
+            a, b, bar, _ = next(v for v in bars(svg) if abs((v[0] + v[1]) / 2 - x) < 0.2 and abs(v[2] - 7 - y) < 0.2)
+            half = labels.text_width(name.upper(), 12, "bold", 1) / 2
+            out[name] = (min(a, x - half), max(b, x + half), y - 10, bar + 6)
+        return out
+
+    def assertApart(self, svg, *names):
+        got = list(self.boxes(svg, *names).values())
+        for i, p in enumerate(got):
+            for q in got[i + 1:]:
+                self.assertFalse(p[0] < q[1] and q[0] < p[1] and p[2] < q[3] and q[2] < p[3], (names, got))
+        self.assertEqual([f for f in label_check.check(svg)[0] if any(n.upper() in f for n in names)], [])
+
+    def test_two_close_bars_are_kept_apart(self):
+        for at in ("tracks", "span"):
+            side = {"side": "top", "at": at}
+            with self.subTest(at=at):
+                self.assertApart(built(stations={"Alpha": ["1", "2"], "Beta": ["2", "6"]},
+                                       station_side={"Alpha": side, "Beta": side}).svg(), "Alpha", "Beta")
+        three = {n: {"side": "top", "at": "span"} for n in ("Alpha", "Beta", "Gamma")}
+        self.assertApart(built(stations=dict.fromkeys(three, ["1", "2"]), station_side=three).svg(), *three)
+
+    def test_a_plain_bar_clears_a_close_one_at_any_gap(self):
+        for gap in (8, 34, 60, 82, 120, 160):
+            with self.subTest(gap=gap):
+                self.assertApart(built(stations={"Eng": ["8"], "Plainone": ["2", "4"]},
+                                       station_side={"Eng": {"side": "top", "at": "span", "gap": gap}, "Plainone": "top"}).svg(),
+                                 "Eng", "Plainone")
+
+    def test_a_bar_that_cannot_be_moved_clear_stops_with_both_names(self):
+        near = {"side": "top", "at": "tracks", "gap": 8}        # the engine spur is the next row up
+        one = built(stations={"One": ["3"]}, station_side={"One": near}).svg()
+        self.assertEqual(len(bars(one)), 1)
+        with self.assertRaisesRegex(SchematicError, "station_side for Two and One: their bars would lie on each other, and Two's"):
+            built(stations={"One": ["3"], "Two": ["3"]}, station_side={"One": near, "Two": near}).svg()
 
     def test_a_turned_band_has_it_on_the_side_asked_for(self):
         svg = built(stations={"One": ["2", "3"]}, station_side={"One": {"side": "top", "at": "span"}},
@@ -280,6 +339,26 @@ class Branches(unittest.TestCase):
         self.assertIn("mileposts: every 1 mile, Lower every 0.05", "\n".join(s.log))
         self.assertGreater(len(re.findall(r'fill="#fff"/>', s.svg())),
                            len(re.findall(r'fill="#fff"/>', built(mileposts={"step": 1, "band_step": {"Lower": 0.05}}).svg())))
+
+    def zeros(self, svg):
+        return len([t for t in texts(svg, "0")])
+
+    def test_the_origins_number_is_drawn_once(self):
+        step = {"step": 1, "band_step": {"Lower": 0.02}}
+        self.assertEqual(self.zeros(built(mileposts=step).svg()), 1)
+        s = built({"milepost_branches": [["1", "13"]]}, mileposts=step)
+        self.assertEqual(self.zeros(s.svg()), 1)
+        band, _ = level(s, "Lower")
+        at = [sid for sid in band["strands"] if any(v == 0 for _, v in mileposts.ticks(band, sid, 0.02))]
+        self.assertEqual([band["strands"][sid]["name"] for sid in at], ["Main West"])
+
+    def test_on_a_branch_it_is_drawn_where_no_route_track_leaves_the_origin(self):
+        s = built({"milepost_branches": [["1", "13"]]}, mileposts={"step": 1, "band_step": {"Lower": 0.02}})
+        band, _ = level(s, "Lower")
+        off = [sid for sid, st in band["strands"].items() if st["name"] == "Main West"]
+        alone = dict(band, strands={k: v for k, v in band["strands"].items() if k not in off})
+        at = [sid for sid in alone["strands"] if any(v == 0 for _, v in mileposts.ticks(alone, sid, 0.02))]
+        self.assertEqual([alone["strands"][sid]["name"] for sid in at], ["Yard Lead"])
 
     def test_what_cannot_be_read_stops(self):
         for branch, msg in (("11", "milepost_branches must be a list"), (["1", "11", "B"], "milepost_branches must be a list"),

@@ -162,7 +162,7 @@ def build_input(graph, name, opts, tracks, log, milepost=None, prepared=None):
             skipped |= {str(d.get("label")) for d in sub["nodes"].values() if d["kind"] != "end" and d.get("label")}
             continue
         if milepost:
-            band["mp"], band["mp_origin"] = milepost["edges"], milepost["origin"]
+            band["mp"], band["mp_origin"], band["mp_branch"] = (milepost[k] for k in ("edges", "origin", "branch"))
         mine = {n: v for n, v in rail.items() if n in band["nodes"]}
         if opts.get("facing_letters") or opts.get("direction_arrows"):
             band["rail"] = dict(direction.drawn(band, direction.east_left(band, rail)), **mine)

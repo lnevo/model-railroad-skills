@@ -1,12 +1,14 @@
 """Drawing: bands, masts and the page, as SVG in the NYAMR Physical Characteristics Book style."""
 import collections
 import datetime
+import itertools
 import math
 from xml.sax.saxutils import escape
 
 from . import capacity, direction, fold, label_check, labels, mileposts, stations, tags
 from .core import SchematicError, dedupe, dx_tracks, helix_order, legs, other_end, shown_name  # noqa: F401
 from .layout import paths
+from .offsets import switches_named
 
 
 
@@ -227,6 +229,7 @@ def draw_band(band, title, opts, top, left):
     srow, nrow, diag = R["srow"], R["nrow"], R["diag"]
     x0, y0 = min(x.values()), min(srow.values())
     svg, text = [], []
+    connector_side = band_word(opts, "connector_side", title, CONNECTOR_SIDE)       # checked with or without a connector
 
     def X(c):
         return left + (c - x0) * cell
@@ -236,12 +239,12 @@ def draw_band(band, title, opts, top, left):
     pre = opts.get("precomputed", {})              # a detail sheet is handed the whole band's counts
     totals = pre["totals"] if "totals" in pre else capacity.station_totals(band, opts, x, turned)
     drawn = paths(band)
-    close = close_bars(band, opts, X, drawn, turned)
-    out_top = max([c[5] + bar_reach(c[0], totals) - (c[4] - y0) * rowh for c in close if c[1] == "top"], default=0)
-    out_low = max([c[5] + bar_reach(c[0], totals) + (c[4] - max(srow.values())) * rowh for c in close if c[1] == "bottom"],
-                  default=0)
-    bars = plan_bars(band, opts, X, totals, turned, close, {"top": out_top, "bottom": out_low})
+    close = close_bars(band, opts, X, drawn, totals, turned)
+    low = (max(srow.values()) - y0) * rowh
+    out_top = max([bar_reach(c["name"], totals) - c["y"] for c in close if c["side"] == "top"], default=0)
+    out_low = max([bar_reach(c["name"], totals) + c["y"] - low for c in close if c["side"] == "bottom"], default=0)
     lane_h = 40 if totals else 30
+    bars = plan_bars(band, opts, X, totals, turned, close, lane_h, low)
     n_top = 1 + max((b[4] for b in bars if b[1] == "top"), default=-1)
     if turned:       # the turn brings the bars below the tracks to the top, where the title is: keep room on that side too
         n_top = max(n_top, 1 + max((b[4] for b in bars if b[1] == "bottom"), default=-1))
@@ -335,7 +338,7 @@ def draw_band(band, title, opts, top, left):
         P.ask("track", ARROWS[way] * 2, 11, cands, weight="bold", room=[k for k in run if can_grow(band, k)],
               emit=lambda xy, w=way: arrow_mark(svg, P, xy, w, 11))
     switch_numbers, switch_strands = {}, {}
-    number_side = number_sides(opts)
+    number_side = {n: way for lab, way in number_sides(opts).items() for n in switches_named(nodes, lab)}
     for n, d in nodes.items():
         if d["kind"] == "switch":
             up, lo = legs(nodes, n)
@@ -346,7 +349,7 @@ def draw_band(band, title, opts, top, left):
             xs, ys, sg_ = X(x[n]), Y(a_row), d["sig"] or 1
             lab = d.get("label") or ""
             dys = (dy, 20 - dy)
-            if held := number_side.get(lab) or number_side.get(lab.rstrip("*")):
+            if held := number_side.get(n):
                 dys = (-7 if (held == "above") != turned else 13,)         # as the reader sees it, also on a turned band
             mine = [(xs + ddx * sg_, ys + ddy, "middle") for ddy in dys
                     for ddx in (-7, 0, -13, 7, 13, -19)]
@@ -412,7 +415,7 @@ def draw_band(band, title, opts, top, left):
                          (cx_, ye + 29, "middle"), (cx_, ye - 21, "middle"),
                          (cx_ + 11 * dirx, ye - 12, "start" if dirx == 1 else "end"),
                          (cx_ - 11 * dirx, ye - 12, "end" if dirx == 1 else "start")]
-                want = band_word(opts, "connector_side", title, CONNECTOR_SIDE)
+                want = connector_side
                 if want == "beside":            # past the circle, on the side the track ends toward, level with its letter
                     spots = [(cx_ + 12 * dirx, ye + 2.2, "start" if dirx == 1 else "end")]
                 elif want != "auto":            # as the reader sees it, also on a turned band
@@ -454,7 +457,7 @@ def draw_band(band, title, opts, top, left):
         bracket(svg, P, f"M{a:.1f},{yb - 6 * sign} L{a:.1f},{yb} L{b:.1f},{yb} L{b:.1f},{yb - 6 * sign}",
                 [(a, yb - 6 * sign), (a, yb), (b, yb), (b, yb - 6 * sign)])
         bar_words(label, name, totals, side, (a + b) / 2, yb)
-    draw_close_bars(close, totals, Y, svg, label, P, band, drawn, X)
+    draw_close_bars(close, totals, Y, y0, svg, label, P, band, drawn, X)
     lows = [b[4] for b in bars if b[1] == "bottom"]
     bottom = max(bottom + out_low, bottom + (34 + push_bottom + (1 + max(lows)) * lane_h if lows else 0))
     if opts.get("signals"):
@@ -520,9 +523,16 @@ def number_sides(opts):
 
 
 def check_number_sides(nodes, opts, where):
-    """Stop when `switch_number_side` names no switch of `nodes`, an input's whole graph; `where` is its name."""
-    have = {(d.get("label") or "").rstrip("*") for d in nodes.values() if d["kind"] == "switch"}
-    lost = sorted(k for k in number_sides(opts) if k.rstrip("*") not in have)
+    """Stop when `switch_number_side` names no switch of `nodes`, an input's whole graph, or one switch twice (with and
+    without the star of a moved switch); `where` is its name."""
+    seen, lost = {}, []
+    for label in sorted(number_sides(opts)):
+        hits = switches_named(nodes, label)
+        lost += [] if hits else [label]
+        for n in hits:
+            if seen.setdefault(n, label) != label:
+                raise SchematicError(f"{where}: switch_number_side names switch {label} and switch {seen[n]}, which are the "
+                                     "same switch: keep one")
     if lost:
         raise SchematicError(f"{where}: switch_number_side names switch {', '.join(lost)}, which this input does not have "
                              "(a switch number, as drawn; a double crossover's stands over its middle)")
@@ -545,10 +555,28 @@ def bar_reach(name, totals):
     return 28 if totals.get(name) else 17
 
 
-def close_bars(band, opts, X, drawn, turned=False):
-    """[(station, side, left x, right x, row, gap)] of the bars that stand close to the tracks (stations.py, `at` tracks
-    or span): `gap` units beyond `row`. `side` is the side as laid out, as plan_bars gives it."""
-    out = []
+BAR_PAD = 2                 # clear space between a station bar with its words and the next
+
+
+def bar_box(name, side, a, b, y, totals, push=0):
+    """(left x, right x, highest y, lowest y) that a station bar at `y` takes with its ticks, name and car count;
+    `push`: how much further out it may still be moved."""
+    half, reach = labels.text_width(name.upper(), 12, "bold", 1) / 2, bar_reach(name, totals) + push
+    mid = (a + b) / 2
+    return (min(a, mid - half), max(b, mid + half)) + ((y - reach, y + 6) if side == "top" else (y - 6, y + reach))
+
+
+def overlaps(p, q):
+    """Whether two bar_box boxes come closer than BAR_PAD."""
+    return p[0] < q[1] + BAR_PAD and q[0] < p[1] + BAR_PAD and p[2] < q[3] + BAR_PAD and q[2] < p[3] + BAR_PAD
+
+
+def close_bars(band, opts, X, drawn, totals, turned=False):
+    """[{"name", "side", "a", "b", "y", "gap", "past"}] of the bars that stand close to the tracks (stations.py, `at`
+    tracks or span), from left x `a` to right x `b`, `y` below the band's top row: `gap` units beyond the row they stand
+    over. `side` is the side as laid out, as plan_bars gives it. Two that would lie on each other are kept apart: the
+    outer one moves further out, past the other, and `past` names those it was moved past."""
+    y0, rowh, out = min(band["R"]["srow"].values()), opts["rowh"], []
     for name, e in stations.entries(opts).items():
         ends = bar_span(band, e, X) if e["at"] != "band" else None
         if ends is None:
@@ -557,7 +585,16 @@ def close_bars(band, opts, X, drawn, turned=False):
         side = e["side"] if not turned else {"top": "bottom", "bottom": "top"}[e["side"]]
         rows = stations.own_rows(band, e, drawn) if e["at"] == "tracks" else [
             r for pts in drawn.values() for p, q in zip(pts, pts[1:]) for r in rows_within(p, q, X, a, b)]
-        out.append((name, side, a, b, min(rows) if side == "top" else max(rows), e["gap"]))
+        y = (min(rows) - y0) * rowh - e["gap"] if side == "top" else (max(rows) - y0) * rowh + e["gap"]
+        out.append({"name": name, "side": side, "a": a, "b": b, "y": y, "gap": e["gap"], "past": []})
+    box = lambda c: bar_box(c["name"], c["side"], c["a"], c["b"], c["y"], totals)
+    done = []
+    for c in sorted(out, key=lambda c: -c["y"] if c["side"] == "top" else c["y"]):      # the innermost keeps its place
+        while hit := next((d for d in done if overlaps(box(c), box(d))), None):
+            _, _, high, low = box(hit)
+            c["y"] = high - BAR_PAD - 6 if c["side"] == "top" else low + BAR_PAD + 6
+            c["past"].append(hit["name"])
+        done.append(c)
     return out
 
 
@@ -571,18 +608,24 @@ def rows_within(p, q, X, a, b):
     return [r1, r2] if x1 == x2 else [r1 + (r2 - r1) * (v - x1) / (x2 - x1) for v in (lo, hi)]
 
 
-def draw_close_bars(close, totals, Y, svg, label, P, band, drawn, X):
-    """The bars of close_bars, with their names and car counts beyond them. A bar that would lie on a track stops, with
-    the station's name: only its `gap` can clear it. What its name lands on is a label fault, as any label's."""
-    for name, side, a, b, row, gap in close:
+def draw_close_bars(close, totals, Y, y0, svg, label, P, band, drawn, X):
+    """The bars of close_bars, with their names and car counts beyond them; `y0`: the band's top row. A bar that would lie
+    on a track stops, with the station's name: only its `gap` can clear it. One moved out past another bar onto a track
+    stops with both names. What its name lands on is a label fault, as any label's."""
+    for c in close:
+        name, side, a, b = c["name"], c["side"], c["a"], c["b"]
         sign = 1 if side == "bottom" else -1
-        yb = Y(row) + sign * gap
+        yb = Y(y0) + c["y"]
         for pts in drawn.values():
             for p, q in zip(pts, pts[1:]):
                 at = [Y(r) for r in rows_within(p, q, X, a, b)]
                 if at and min(at) < max(yb, yb - 6 * sign) + 1 and max(at) > min(yb, yb - 6 * sign) - 1:
-                    raise SchematicError(f"station_side for {name}: its bar, {gap:g} from its row, would lie on a track; give it "
-                                         "another gap, or at span to stand beyond every track over its length")
+                    if c["past"]:
+                        raise SchematicError(f"station_side for {name} and {' and '.join(c['past'])}: their bars would lie on "
+                                             f"each other, and {name}'s, moved clear, would lie on a track; give one another "
+                                             "gap or side")
+                    raise SchematicError(f"station_side for {name}: its bar, {c['gap']:g} from its row, would lie on a track; "
+                                         "give it another gap, or at span to stand beyond every track over its length")
         bracket(svg, P, f"M{a:.1f},{yb - 6 * sign:.1f} L{a:.1f},{yb:.1f} L{b:.1f},{yb:.1f} L{b:.1f},{yb - 6 * sign:.1f}",
                 [(a, yb - 6 * sign), (a, yb), (b, yb), (b, yb - 6 * sign)])
         bar_words(label, name, totals, side, (a + b) / 2, yb)
@@ -596,17 +639,20 @@ def bar_words(label, name, totals, side, mid, yb):
         label(mid, yb + dc, f"{totals[name]} CARS", 8, extra='letter-spacing="0.5"')
 
 
-def plan_bars(band, opts, X, totals, turned=False, close=(), out=None):
+def plan_bars(band, opts, X, totals, turned=False, close=(), lane_h=30, low=0):
     """[(station, side, left x, right x, lane)] for each station bar. A bar spans its switches, and the whole of
     the tracks it lists that touch its switches; bars that overlap along the band stack in lanes, on each side
     separately. `side` is the side as drawn, so on a band turned end for end the bar is laid out on the opposite side
-    and the turn brings it to the side asked for. A bar that stands close to the tracks is close_bars'; one of those
-    that reaches past the outermost row (`out`: how far, by side) keeps the first lane clear over its length."""
+    and the turn brings it to the side asked for. A bar that stands close to the tracks is close_bars'; a bar
+    here takes the first lane where it also clears those (`close`), lanes being `lane_h` apart and the lowest row `low`
+    below the top one."""
     lanes = {"top": [], "bottom": []}
-    for _, side, a, b, *_ in close:
-        if out[side] > TITLE_CLEAR:
-            lanes[side] = lanes[side] or [[]]
-            lanes[side][0].append((a - 30, b + 30))
+    beside = [bar_box(c["name"], c["side"], c["a"], c["b"], c["y"], totals) for c in close]
+
+    def clear(name, side, a, b, lane):      # TAG_ROOM: a stacked helix tag may still push these bars out that much
+        y = -34 - lane * lane_h if side == "top" else low + 34 + lane * lane_h
+        return not any(overlaps(bar_box(name, side, a, b, y, totals, TAG_ROOM), c) for c in beside)
+
     found = []
     for name, e in stations.entries(opts).items():
         ends = bar_span(band, e, X) if e["at"] == "band" else None
@@ -615,9 +661,9 @@ def plan_bars(band, opts, X, totals, turned=False, close=(), out=None):
         a, b = ends
         side = e["side"] if not turned else {"top": "bottom", "bottom": "top"}[e["side"]]
         taken = lanes[side]
-        lane = next((i for i, used in enumerate(taken) if all(b < p or a > q for p, q in used)), len(taken))
-        if lane == len(taken):
-            taken.append([])
+        lane = next(i for i in itertools.count() if clear(name, side, a, b, i) and
+                    all(b < p or a > q for p, q in (taken[i] if i < len(taken) else ())))
+        taken.extend([] for _ in range(lane + 1 - len(taken)))
         taken[lane].append((a - 30, b + 30))
         found.append((name, side, a, b, lane))
     return found
