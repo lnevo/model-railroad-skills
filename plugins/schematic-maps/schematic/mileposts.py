@@ -9,7 +9,10 @@ Layer 1 (facts the plan does not hold):
                       that cuts the helix run between the levels' graphs does). The levels' graphs then hold the
                       whole run, so the count carries straight on. A length given for such a track is still added.
     milepost_route    [[a, b], [a, b, "direct"], ...]    the way the count runs, like main_route (default: main_route)
-Layer 3 (the look): `mileposts` true, or {"step": 0.25}. Off by default; with it off nothing is computed or drawn.
+    milepost_branches [[a, b], ...]                      tracks off that route that the count runs on along, from a to b
+Layer 3 (the look): `mileposts` true, or {"step": 0.25}, which may also hold {"band_step": {"Upper": 0.1}} for a band (the
+first word of its title) that has a step of its own, such as a short branch. Off by default; with it off nothing is
+computed or drawn.
 
 The count runs along the route, in its order, so a milepost grows the way the route is listed (timetable east).
 Each pair a, b in the route is the shortest way over main track between them, taking a cross-over between the two halves of one numbered switch (every straight track joining the
@@ -17,6 +20,11 @@ two for "direct"); the count at b is the count at a plus that way's length. A pa
 near end is not counts backwards, which gives negative mileposts west of the origin. Where the same helix track
 name ends on two levels, the far end continues from the near one by the helix length; a count that has no helix
 length stops at the helix, so one level can be numbered first.
+
+A branch pair is written as a route pair and may run over any track, not only main track, also over a connector to
+another band. Where two tracks join the pair, [a, b, "direct"] takes the shorter straight one and [a, b, {"leg": "B"}] the one
+that leaves switch a by that leg (A points, B straight, C diverging). It is counted once the route is: the count at a,
+which the route or an earlier branch pair must reach, runs on to b, and a track that has its count keeps it.
 
 Length of a track is the measured one when layer 1 lists it (`track_lengths_in`, as capacity does), else the
 plan's. Ticks sit where the count crosses a multiple of the step, along the drawn track in proportion to the
@@ -45,12 +53,22 @@ def preference(opts):
     if m is None or m is False:
         return None
     m = {} if m is True else m
-    if not isinstance(m, dict) or set(m) - {"step"}:
-        raise SchematicError(f"mileposts must be true or {{\"step\": miles}}, not {m!r}")
-    step = m.get("step")
-    if step is not None and (isinstance(step, bool) or not isinstance(step, (int, float)) or step <= 0):
-        raise SchematicError(f"mileposts step must be a number of miles above 0, not {step!r}")
+    if not isinstance(m, dict) or set(m) - {"step", "band_step"}:
+        raise SchematicError(f"mileposts must be true or {{\"step\": miles, \"band_step\": {{band: miles}}}}, not {m!r}")
+    own = m.get("band_step", {})
+    if not isinstance(own, dict):
+        raise SchematicError(f"mileposts band_step must be an object of band to miles, not {own!r}")
+    for what, step in (("step", m.get("step")), *((f"band_step for {k}", v) for k, v in own.items())):
+        if (step is not None or what != "step") and (isinstance(step, bool) or not isinstance(step, (int, float)) or step <= 0):
+            raise SchematicError(f"mileposts {what} must be a number of miles above 0, not {step!r}")
     return m
+
+
+def band_step(opts, key):
+    """The step the band `key` (the first word of its title) is drawn with: its own, else the sheet's; None when off."""
+    if not opts.get("_mp_step"):
+        return None
+    return (preference(opts) or {}).get("band_step", {}).get(key, opts["_mp_step"])
 
 
 def _first(optlist, key):
@@ -94,12 +112,12 @@ def edge_miles(inches, ratio):
     return inches * ratio / MILE_IN
 
 
-def _adjacency(g):
+def _adjacency(g, every=False):
     """{node: [(other node, edge)]} over the tracks a route may take: main track, and the cross-over between the two
-    halves of one numbered switch."""
+    halves of one numbered switch; `every` track for a branch."""
     N, adj = g["nodes"], {}
     for e in g["edges"]:
-        if e["main"] or (N[e["u"]].get("label") and N[e["u"]].get("label") == N[e["v"]].get("label")):
+        if every or e["main"] or (N[e["u"]].get("label") and N[e["u"]].get("label") == N[e["v"]].get("label")):
             adj.setdefault(e["u"], []).append((e["v"], e))
             adj.setdefault(e["v"], []).append((e["u"], e))
     return adj
@@ -107,9 +125,10 @@ def _adjacency(g):
 
 def _way(adj, a, b, direct):
     """[(edge, from node, to node)]: the tracks from a to b, or None. `direct` takes the one straight track that
-    joins the two."""
+    joins the two; a leg, "A" to "D", the one of those that leaves a by it."""
     if direct:
-        hits = [e for v, e in adj.get(a, ()) if v == b and (e["u"], e["v"]) in ((a, b), (b, a))]
+        hits = [e for v, e in adj.get(a, ()) if v == b and (e["u"], e["v"]) in ((a, b), (b, a))
+                and (direct is True or (e["up"] if e["u"] == a else e["vp"]) == direct)]
         return [(min(hits, key=lambda e: (e["cm"], e["id"])), a, b)] if hits else None
     heap, seen, seq = [(0.0, 0, a, [])], set(), 0
     while heap:
@@ -130,7 +149,7 @@ def _candidates(g, ref):
     return edits.end_nodes(g, ref) or [edits.by_label(g, ref)]
 
 
-def _best_way(g, adj, a, b, direct):
+def _best_way(g, adj, a, b, direct, key="milepost route"):
     """(from node, to node, way) of the shortest way between any ends the two references answer to: a helix track
     named on two levels has an end at each, and the route means the one the other end of the pair can reach."""
     found = []
@@ -140,14 +159,28 @@ def _best_way(g, adj, a, b, direct):
             if way:
                 found.append((sum(e["cm"] for e, _, _ in way), len(found), na, nb, way))
     if not found:
-        raise SchematicError(f"milepost route {a} to {b} finds no main track between them")
+        raise SchematicError(f"{key} {a} to {b} finds no {'main track' if key == 'milepost route' else 'track'} between them")
     _, _, na, nb, way = min(found, key=lambda f: f[:2])
     return na, nb, way
 
 
+def branches(opts):
+    """The `milepost_branches` of one input as [(a, b, direct)], its shape checked; direct as _way takes it."""
+    got = opts.get("milepost_branches")
+    if got is None:
+        return []
+    ref = lambda v: isinstance(v, str) and bool(v.strip())
+    if not isinstance(got, (list, tuple)) or not all(
+            isinstance(p, (list, tuple)) and len(p) in (2, 3) and ref(p[0]) and ref(p[1])
+            and list(p[2:]) in ([], ["direct"], *([{"leg": leg}] for leg in "ABCD")) for p in got):
+        raise SchematicError('milepost_branches must be a list of [from, to], [from, to, "direct"] or [from, to, {"leg": "B"}], '
+                             f"each end a switch label or helix track, not {got!r}")
+    return [(a, b, how[0]["leg"] if how and isinstance(how[0], dict) else bool(how)) for a, b, *how in got]
+
+
 def compute(graphs, optlist):
     """Per input graph (after its edits and main marks): {"edges": {edge id: (near node, count there, miles, u)},
-    "origin": node or None}. `optlist` is each input's merged options."""
+    "origin": node or None, "branch": {edges only `milepost_branches` counts}}. `optlist` is each input's merged options."""
     origin = _first(optlist, "milepost_origin")
     if not isinstance(origin, dict) or "switch" not in origin:
         raise SchematicError('mileposts need layer 1 milepost_origin: {"switch": "1", "milepost": 0.0}')
@@ -180,7 +213,7 @@ def compute(graphs, optlist):
             if max(cut) - min(cut) > CUT_TOLERANCE_CM:
                 raise SchematicError(f"helix track {name} is cut at different heights on its levels: {sorted(cut)}")
             lengths[name] = 0.0
-    tables = [{"edges": {}, "origin": None} for _ in graphs]
+    tables = [{"edges": {}, "origin": None, "branch": set()} for _ in graphs]
     adjs = [_adjacency(g) for g in graphs]
     inches = [edge_inches(g, capacity.measured(o)) for g, o in zip(graphs, optlist)]
     home = next(i for i, o in enumerate(optlist) if o.get("milepost_origin"))
@@ -222,6 +255,21 @@ def compute(graphs, optlist):
                 for q in sorted(group):
                     if q != p and q not in known:
                         known[q], changed = known[p] + sign * miles, True
+    for i, (g, o) in enumerate(zip(graphs, optlist)):
+        every = _adjacency(g, True)
+        for a, b, direct in branches(o):
+            na, nb, way = _best_way(g, every, a, b, direct, "milepost_branches")
+            if (i, na) not in known:
+                raise SchematicError(f"milepost_branches {a} to {b}: no count reaches {a}; start a branch on the milepost route, "
+                                     "or list the branch that leads to it first")
+            at = known[(i, na)]
+            for e, x, y in way:
+                m = edge_miles(inches[i][e["id"]], ratio)
+                if e["id"] not in tables[i]["edges"]:
+                    tables[i]["branch"].add(e["id"])
+                near, start_, m_, _u = tables[i]["edges"].setdefault(e["id"], (x, at, m, e["u"]))
+                at = start_ + m_ if near == x else start_       # a track counted before keeps its count, either way round
+                known.setdefault((i, y), at)
     return tables
 
 
@@ -230,15 +278,45 @@ def number(v):
     return f"{round(v, 4):g}"
 
 
+def cut_at_start(sid, s):
+    """Whether a detail sheet cut the strand short at its start (detail.cut names that end CUT:<strand>). The prefix alone does not say: a plan
+    cut's track end (`anyplan --cut --stubs`) starts with CUT: too, and is the track's own end."""
+    return "cut_from" in s and s["src"][0] == f"CUT:{sid}"
+
+
 def local_span(sid, s):
     """The share of its own (possibly half) edge a strand covers, as (at its start, at its end), 0 at the edge's `u`."""
     e0, _ = s["ends"]
-    src = s["cut_from"] if s["src"][0].startswith("CUT:") else s["src"][0]     # a detail cut replaced the far end
+    src = s["cut_from"] if cut_at_start(sid, s) else s["src"][0]     # a detail cut replaced the far end
     if sid.endswith(".0"):
         return (0.5, 0.0) if src.startswith("turn:") else (0.0, 0.5)
     if sid.endswith(".1"):
         return (1.0, 0.5) if not src.startswith("turn:") else (0.5, 1.0)
     return (0.0, 1.0) if src == e0 else (1.0, 0.0)
+
+
+def edge_of(band, sid):
+    """The edge a strand is counted by in the band's table: its own, or the one it is half of."""
+    eid = band["strands"][sid]["edge"]
+    return eid[:-1] if eid not in band["mp"] and eid[-1:] in "xy" and eid[:-1] in band["mp"] else eid
+
+
+def leaves_origin(band, sid):
+    """Whether the count starts at one end of this drawn strand and rises along it."""
+    s, sp = band["strands"][sid], span(band, sid)
+    if sp is None or s.get("hidden") or abs(sp[1] - sp[0]) < EPS:
+        return False
+    return band.get("mp_origin") == (s["src"] if sp[0] <= sp[1] else s["dst"])[0]
+
+
+def shows_origin(band, sid):
+    """Whether the origin's own number goes on this strand, which leaves it: on the route's, and on a branch's only where
+    no strand of the route leaves the origin in this band as drawn, then on one of them."""
+    branch = band.get("mp_branch") or ()
+    if edge_of(band, sid) not in branch:
+        return True
+    others = [k for k in sorted(band["strands"]) if leaves_origin(band, k)]
+    return all(edge_of(band, k) in branch for k in others) and others[0] == sid
 
 
 def span(band, sid):
@@ -264,10 +342,10 @@ def span(band, sid):
     if "cut_cm" in s:                    # a detail sheet cut the track short: only the part kept is drawn
         whole = s["cm"] / 2 if sid.endswith((".0", ".1")) else s["cm"]
         share = min(1.0, s["cut_cm"] / whole) if whole else 1.0
-        if s["dst"][0].startswith("CUT:"):
-            b = a + (b - a) * share
-        else:
+        if cut_at_start(sid, s):
             a = b + (a - b) * share
+        else:
+            b = a + (b - a) * share
     return a, b
 
 
@@ -283,7 +361,7 @@ def ticks(band, sid, step):
     st = band["strands"][sid]
     low_end = st["src"][0] if a <= b else st["dst"][0]
     high_end = st["dst"][0] if a <= b else st["src"][0]
-    first = band.get("mp_origin") == low_end           # the count starts here: its own number is drawn too
+    first = band.get("mp_origin") == low_end and shows_origin(band, sid)    # the count starts here: its number is drawn too
     last = band.get("mp_origin") != high_end           # ...once, on the strand that leaves the origin
     out = []
     k = math.ceil(lo / step - EPS)
@@ -307,14 +385,21 @@ def placed(band, sid, step, pts):
 
 def choose_step(per, opts):
     """The step for the whole sheet: the preference's, else the smallest that leaves every band at most 8 ticks as drawn
-    (fewer on a short band: one per 4 grid columns). `per` is [[(title, band, opts)]] per input."""
+    (fewer on a short band: one per 4 grid columns), a band with a `band_step` of its own left out. Stops when `band_step`
+    names a band that the sheet does not have. `per` is [[(title, band, opts)]] per input."""
     from . import draw, layout
     pref = preference(opts) or {}
+    own, names = pref.get("band_step", {}), {draw.band_key(title) for bands in per for title, *_ in bands}
+    if set(own) - names:
+        raise SchematicError(f"mileposts band_step names {', '.join(sorted(set(own) - names))}, which is not a band of the "
+                             f"sheet (bands: {', '.join(sorted(names))})")
     if pref.get("step"):
         return float(pref["step"])
     runs = []
     for bands in per:
         for title, band, o in bands:
+            if draw.band_key(title) in own:
+                continue
             cell = o.get("band_cell", {}).get(draw.band_key(title), o["cell"])
             drawn = layout.paths(band)
             runs.append((band, {sid: [(c * cell, r * o["rowh"]) for c, r in drawn[sid]]

@@ -14,8 +14,8 @@ import json
 import pickle
 from pathlib import Path
 
-from . import (align, along, cache, columns, direction, draw, edits, layers, layout, mileposts, mirror, offsets, sides,
-               stations, tags)
+from . import (align, along, cache, columns, direction, draw, edits, helix_sides, layers, layout, mileposts, mirror,
+               offsets, sides, stations, tags)
 from .core import SchematicError, helix_order
 from .draw import DEFAULTS
 
@@ -54,7 +54,9 @@ def options(name, data, preferences=True, hints=False):
 
 def mark_helix(g, opts):
     """Each helix switch named in layer 1 gets its longest track to a track end marked as the helix track."""
-    N = g["nodes"]
+    N, side = g["nodes"], opts.get("helix_side", "west")
+    each = isinstance(side, dict)       # a side for each helix track: helix_sides.mark writes them all
+    switches = helix_sides.switches(g, side) if each else {}        # read before the tracks take their helix names
     for ref, name in opts.get("helix", {}).items():
         sw = edits.by_label(g, ref)
         ends = [(e, e["v"] if e["u"] == sw else e["u"]) for e in g["edges"] if sw in (e["u"], e["v"])]
@@ -63,8 +65,10 @@ def mark_helix(g, opts):
             continue
         e, end = max(ends, key=lambda t: t[0]["cm"])
         e["names"], e["main"] = [name], True
-        N[end].update(sub="helix", to=opts.get("helix_to", ""), side=opts.get("helix_side", "west"))
-    if opts.get("helix_side"):         # helix ends made by an `end` edit take the level's helix side too
+        N[end].update(sub="helix", to=opts.get("helix_to", ""), side=None if each else side)
+    if each:
+        helix_sides.mark(g, side, switches)
+    elif opts.get("helix_side"):       # helix ends made by an `end` edit take the level's helix side too
         for d in N.values():
             if d["kind"] == "end" and d.get("sub") == "helix" and not d.get("side"):
                 d["side"] = opts["helix_side"]
@@ -123,6 +127,8 @@ def build_input(graph, name, opts, tracks, log, milepost=None, prepared=None):
     mirror.check_labels(g["nodes"], opts, name)         # `mirror`
     along.check_labels(g["nodes"], opts, name)          # and `column_offset`
     columns.mark_relabelled(g["nodes"], opts)
+    draw.check_number_sides(g["nodes"], opts, name)     # `switch_number_side`
+    columns.check_min_cells(opts, name)                 # `min_cells` to a bumper
     columns.check_shorten(opts, name)                   # `shorten`: its shape; check_run_hints says what it reaches
     rail = {}
     if opts.get("main_route") and (opts.get("facing_letters") or opts.get("direction_arrows")):
@@ -156,7 +162,7 @@ def build_input(graph, name, opts, tracks, log, milepost=None, prepared=None):
             skipped |= {str(d.get("label")) for d in sub["nodes"].values() if d["kind"] != "end" and d.get("label")}
             continue
         if milepost:
-            band["mp"], band["mp_origin"] = milepost["edges"], milepost["origin"]
+            band["mp"], band["mp_origin"], band["mp_branch"] = (milepost[k] for k in ("edges", "origin", "branch"))
         mine = {n: v for n, v in rail.items() if n in band["nodes"]}
         if opts.get("facing_letters") or opts.get("direction_arrows"):
             band["rail"] = dict(direction.drawn(band, direction.east_left(band, rail)), **mine)
@@ -165,6 +171,8 @@ def build_input(graph, name, opts, tracks, log, milepost=None, prepared=None):
                 band["nodes"][n]["facing"] = letter
         tags.place(band, draw.band_key(title), opts)
         out.append((title, band, opts))
+        if isinstance(opts.get("helix_side"), dict):
+            w += helix_sides.not_kept(band)
         log.append(layout.summary(title, band, w))
     for key, verb, label in ([("mirror", "names", k) for k in mirror.read(opts)]
                              + [("switch_side", "turns", k) for k in sides.read(opts)]
@@ -367,7 +375,8 @@ def solve(inputs, data, preferences=True, hints=False):
         step = mileposts.choose_step(per, optlist[-1])
         for o in optlist:
             o["_mp_step"] = step
-        logs[-1].append(f"mileposts: every {step:g} mile")
+        own = (mileposts.preference(optlist[-1]) or {}).get("band_step", {})
+        logs[-1].append(f"mileposts: every {step:g} mile" + "".join(f", {k} every {v:g}" for k, v in own.items()))
         shown[-1].append(logs[-1][-1])
     grown = []
     best = full = None

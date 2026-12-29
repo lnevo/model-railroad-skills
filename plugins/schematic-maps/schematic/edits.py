@@ -467,7 +467,7 @@ def read_heights(spec):
         who = f"levels: band {b['name']}"
         if "below" in b or "heights" not in b:
             raise SchematicError(f"{who}: give every band `heights` or every band `below`, not some of each")
-        check_keys(b, ("name", "heights", "level"), who)     # `level` is the caller's own, as on a band with `below`
+        check_keys(b, ("name", "heights", "level", "to"), who)     # `level` is the caller's own, as on a band with `below`
         if not isinstance(b["heights"], list) or not b["heights"]:
             raise SchematicError(f"{who}: heights must be a list of heights in cm, not {b['heights']!r}")
         mine = []
@@ -558,10 +558,19 @@ def stated_heights(g, spec):
     return z
 
 
+def connector_text(band):
+    """What a connector to a band of `levels` says after TO: the band's `to`, else its name up to a comma."""
+    to = band.get("to", band["name"].split(",")[0])
+    if not isinstance(to, str) or not to.strip():
+        raise SchematicError(f"levels: band {band['name']}: to, the words of a connector to it, must be text, not {to!r}")
+    return to
+
+
 def split_levels(g, spec):
     """Cut every run that joins two levels; each cut end becomes a lettered connector.
 
-    `spec` is the `levels` override: `bands`, bottom to top as they are listed, each with a `name` and either `below`
+    `spec` is the `levels` override: `bands`, bottom to top as they are listed, each with a `name`, optionally `to` (what
+    a connector to it says after TO, its name without it) and either `below`
     (it takes every height under this one that no band before it took) or `heights` (it takes the heights listed: a
     number, give or take `within`, or a range [lowest, highest]). Before that `assign` gives a junction a height, and then
     `treat` ([low, high, to]) reads the heights from low up to, not including, high as another height. Where every
@@ -593,7 +602,7 @@ def split_levels(g, spec):
             for k, (n, p) in enumerate(((e["u"], e["up"]), (e["v"], e["vp"]))):
                 end = f"LINK:{L}{k}"
                 other = e["v"] if k == 0 else e["u"]
-                N[end] = dict(kind="end", sub="link", label=L, to=names[level[other]]["name"].split(",")[0])
+                N[end] = dict(kind="end", sub="link", label=L, to=connector_text(names[level[other]]))
                 g["edges"].append(dict(e, id=f"{e['id']}{'xy'[k]}", u=n, up=p, v=end, vp="E", cm=round(e["cm"] / 2, 1)))
     parent = {n: n for n in N}
 

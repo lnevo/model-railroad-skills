@@ -8,7 +8,17 @@ An entry is a list of switch numbers, or an object `{"switches": [...], "tracks"
     side       "top" or "bottom": which side of the band its bar stands on (the look)
 
 The look can also be given by name in the preferences, `station_side: {"West Yard": "top"}`, which wins over an
-entry's own `side`. Stations may overlap: a switch may be in two of them. The track scope may also be given by name, `station_tracks: {name: [tracks]}`, a layer 1 key that survives a later layer writing the station as a plain list.
+entry's own `side`. A side may also be an object, for a bar that stands inside the band, close to the tracks:
+
+    "station_side": {"West Yard": {"side": "top", "at": "tracks"}, "Shops": {"side": "top", "at": "span", "gap": 16}}
+
+    at     "band" (the default): beyond the band's outermost track, in lanes, as with a plain "top" or "bottom"
+           "tracks": beyond the station's own outermost track on that side: the tracks it lists, else those that run
+           from its switches to a track end, and its switches
+           "span": beyond the outermost track of any kind that is drawn within the bar's length
+    gap    how far from that track the bar stands, in drawing units (rows are 28 apart), GAP without it
+
+Stations may overlap: a switch may be in two of them. The track scope may also be given by name, `station_tracks: {name: [tracks]}`, a layer 1 key that survives a later layer writing the station as a plain list.
 
 `station_layers` makes stations from the plan's layers instead of by hand: see `from_layers`.
 """
@@ -19,10 +29,33 @@ from .core import JUNCTION, SchematicError
 SIDES = ("top", "bottom")
 LAYERS_KEY = "station_layers"
 MADE = "_layer_stations"       # an input's options: the names of the stations from_layers added to it
+AT = ("band", "tracks", "span")
+GAP = 34            # how far a bar stands from the track it is beyond
+LEAST_GAP = 8       # a bar's ends reach 6 toward the track
+
+
+def place(name, side):
+    """{"side": ..., "at": ..., "gap": ...} of a station's side as written: a word, or an object with `side`, `at`, `gap`."""
+    given = side if isinstance(side, dict) else {"side": side}
+    unknown = set(given) - {"side", "at", "gap"}
+    if unknown or not given.get("side"):
+        raise SchematicError(f"station {name}: a side given as an object needs `side` and may have `at` and `gap`, not "
+                             f"{', '.join(sorted(map(str, unknown))) or 'nothing else'}")
+    side, at, gap = given["side"], given.get("at", "band"), given.get("gap", GAP)
+    if side not in SIDES:
+        raise SchematicError(f"station {name}: side must be top or bottom, not {side!r}")
+    if at not in AT:
+        raise SchematicError(f"station {name}: at must be band, tracks or span, not {at!r}")
+    if "gap" in given and at == "band":
+        raise SchematicError(f"station {name}: a gap needs at tracks or span; beyond the band the bars stand in lanes")
+    if isinstance(gap, bool) or not isinstance(gap, (int, float)) or gap < LEAST_GAP:
+        raise SchematicError(f"station {name}: gap must be a number of drawing units, {LEAST_GAP} or more, not {gap!r}")
+    return dict(side=side, at=at, gap=gap)
 
 
 def entries(opts):
-    """{name: {"switches": [str], "tracks": None or set of upper-case names, "side": "top"|"bottom"}}, in listed order.
+    """{name: {"switches": [str], "tracks": None or set of upper-case names, "side": "top"|"bottom", "at": "band"|"tracks"|"span",
+    "gap": units}}, in listed order.
     `station_tracks` (layer 1) and `station_side` (the look) name stations by name; one that names a station this
     input does not have is ignored here, since a sheet-wide preference reaches every input (`check` looks for names
     that match no input at all)."""
@@ -45,13 +78,11 @@ def entries(opts):
         if not isinstance(switches, (list, tuple)):
             raise SchematicError(f"station {name}: switches must be a list of switch numbers, not {switches!r}")
         tracks = scoped.get(name, tracks)
-        side = sides.get(name, side) or "bottom"
-        if side not in SIDES:
-            raise SchematicError(f"station {name}: side must be top or bottom, not {side!r}")
+        where = place(name, sides.get(name, side) or "bottom")
         if tracks is not None and not isinstance(tracks, (list, tuple)):
             raise SchematicError(f"station {name}: tracks must be a list of track names")
         out[name] = dict(switches=[str(s) for s in switches],
-                         tracks=None if tracks is None else {str(t).upper() for t in tracks}, side=side)
+                         tracks=None if tracks is None else {str(t).upper() for t in tracks}, **where)
     return out
 
 
@@ -206,8 +237,21 @@ def listed_strands(band, entry):
     return out
 
 
+def own_rows(band, entry, drawn):
+    """The rows of a station's own tracks as drawn, for a bar that stands `at` them: its switches', and those of the
+    tracks it lists, else of the tracks that run from its switches to a track end."""
+    nodes, strands, nrow = band["nodes"], band["strands"], band["R"]["nrow"]
+    mine = {n for n, d in nodes.items() if d["kind"] == "switch" and d["label"] in entry["switches"]}
+    sids = listed_strands(band, entry) if entry["tracks"] else [
+        sid for sid, s in strands.items() for a, b in ((s["src"][0], s["dst"][0]), (s["dst"][0], s["src"][0]))
+        if a in mine and nodes[b]["kind"] == "end"]
+    return [nrow[n] for n in mine] + [r for sid in sids for _, r in drawn.get(sid, ())]
+
+
 def plain(entry):
     """An entry as a station object, as `entries` would give it back (used to hand a station on unchanged)."""
-    tracks = entry["tracks"]
-    return {"switches": list(entry["switches"]), "side": entry["side"],
+    tracks, side = entry["tracks"], entry["side"]
+    if entry["at"] != "band":
+        side = {k: entry[k] for k in ("side", "at", "gap")}
+    return {"switches": list(entry["switches"]), "side": side,
             **({} if tracks is None else {"tracks": sorted(tracks)})}
