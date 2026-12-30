@@ -1,5 +1,6 @@
 """`schematic plan PLAN.any`: the graph built from made-up bytes, track only; no real plan is read."""
 import io
+import itertools
 import json
 import math
 import struct
@@ -138,6 +139,19 @@ class Graph(Folder):
         (part_id, pair), = halves.items()
         core.check_three_way(part_id, pair, g["nodes"], {e["id"]: dict(src=[e["u"]], dst=[e["v"]]) for e in g["edges"]})
         self.assertEqual([g["nodes"][n]["label"] for n in pair], ["T0", "T0b"])
+
+    def test_a_three_way_with_its_ends_in_any_order_has_the_same_halves(self):
+        def halves(ends):
+            write(self.tmp, b"\x00" * 16 + layer(1, "A") + part(*ends))
+            g = self.read()
+            legs = sorted((e["u"], e["up"], e["vp"], e["cm"], g["nodes"][e["v"]]["xy"]) for e in g["edges"])
+            return [(d["label"], d["hand"], d["xy"], d["dirs"]) for n, d in sorted(g["nodes"].items())
+                    if d["kind"] == "switch"], legs
+        ends = [(100.0, 100.0, WEST), (134.0, 100.0, EAST), (133.0, 96.0, EAST + 10), (133.0, 104.0, EAST - 10)]
+        first = halves(ends)
+        self.assertEqual([(label, hand) for label, hand, *_ in first[0]], [("T0", 1), ("T0b", -1)])   # right, then left
+        for order in itertools.permutations(ends):
+            self.assertEqual(halves(order), first, order)
 
     def test_a_double_crossover_has_its_tracks_as_a_b_and_d_c(self):
         write(self.tmp, b"\x00" * 16 + layer(1, "A") + part(
