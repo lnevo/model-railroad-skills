@@ -44,7 +44,48 @@ def layers(data):
     return records
 
 
+# Observed layer pointer followed by the section table header. Only search
+# after the final layer and before the work area, never in the whole archive.
+_ACTIVE = re.compile(rb"\x29\x00(.{4})\x00\x03\x00{8}.{8}\x01\x00{4}", re.S)
+
+
+def _active_reference(data):
+    rows = layers(data)
+    start = rows[-1][2] + 2
+    stop = data.find(b"CWorkArea", start)
+    refs = list(_ACTIVE.finditer(data, start, stop))
+    if stop < 0 or len(refs) != 1:
+        raise PlanError("Missing or ambiguous active layer reference")
+    ids = {bytes(data[off-4:off]): name for name, off, _ in rows}
+    if len(ids) != len(rows):
+        raise PlanError("Duplicate layer object ID")
+    return refs[0].start(1), refs[0].group(1), ids
+
+
+def active_layer(data):
+    """Resolve the saved insertion target, independently of visibility."""
+    _, key, ids = _active_reference(data)
+    if key not in ids:
+        raise PlanError(f"Invalid active layer ID {int.from_bytes(key, 'little')}")
+    return ids[key]
+
+
+def repair_active(data, name):
+    """Retarget a dangling reference to an explicitly chosen visible layer."""
+    offset, key, ids = _active_reference(data)
+    if key in ids:
+        raise PlanError("Active layer already resolves")
+    if not visibility(data).get(name):
+        raise PlanError("Choose an existing visible layer by exact name")
+    target = next(k for k, value in ids.items() if value == name)
+    updated = data[:offset] + target + data[offset+4:]
+    if active_layer(updated) != name:
+        raise PlanError("Active layer verification failed")
+    return updated
+
+
 def rename(data, old, new):
+    active_layer(data)
     rows = layers(data)
     names = [name for name, _, _ in rows]
     if names.count(old) != 1:
@@ -73,6 +114,7 @@ def visibility(data):
 
 def view(data, names):
     """Apply a complete visible-layer list, preserving every other byte."""
+    active_layer(data)
     current = visibility(data)
     if not isinstance(names, list) or not names or not all(isinstance(n, str) for n in names):
         raise PlanError("Expected a nonempty JSON list of layer names")
@@ -110,9 +152,20 @@ def main():
     preset.add_argument("source", type=Path)
     preset.add_argument("preset", type=Path)
     preset.add_argument("output", type=Path)
+    check = sub.add_parser("active")
+    check.add_argument("source", type=Path)
+    repair = sub.add_parser("repair-active")
+    repair.add_argument("source", type=Path)
+    repair.add_argument("layer")
+    repair.add_argument("output", type=Path)
     args = parser.parse_args()
     try:
         data = args.source.read_bytes()
+        if args.action == "active":
+            print(active_layer(data))
+            return
+        if args.action == "repair-active":
+            data = repair_active(data, args.layer)
         if args.action == "visible":
             print(json.dumps([n for n, on in visibility(data).items() if on], indent=2))
             return
@@ -120,7 +173,7 @@ def main():
             data = view(data, saved_names(args.preset.read_bytes()))
         if args.action == "rename":
             data = rename(data, args.old, args.new)
-        if args.action in ("view", "rename"):
+        if args.action in ("view", "rename", "repair-active"):
             with args.output.open("xb") as out:
                 out.write(data)
         for name, _, h in layers(data):
