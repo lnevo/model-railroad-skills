@@ -14,6 +14,29 @@ The writer changes one length-prefixed ASCII name, checks the resulting list and
 It does not update text annotations or external references. These checks cannot validate the entire archive.
 Applications and file versions may differ. Use schematic-maps for independent geometry checks.
 
+## Active layer checks
+
+A plan can open but crash on track insertion if its saved active layer ID points
+to a different object after renumbering. Check a copy before adding track.
+
+```
+python3 editor.py active layout.any
+python3 editor.py visible layout.any
+python3 editor.py repair-active layout.any "Mainline" checked.any
+```
+
+Use the last command only for a dangling ID. Choose the exact name of a visible
+layer. The command writes a new file and changes only the four-byte reference.
+It refuses a valid reference or an unrecognized or ambiguous layout. Rename and
+view also require a resolvable reference. Read-only layer listing remains available.
+This check covers the observed archive variant. Other damage can still prevent
+loading. Verify the copy in AnyRail by inserting a part and undoing the edit.
+
+When rebuilding records, resolve `active_layer(source)` before renumbering,
+remap the trailing layer pointer with the other typed references and compare
+`active_layer(output)` to the intended name before writing. A stale ID may
+coincidentally resolve to another layer. Only a comparison can detect that case.
+
 ## Reference experiments
 
 These standalone scripts preserve the binary editing experiments. Every offset is specific to the
