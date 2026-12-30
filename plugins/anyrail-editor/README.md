@@ -1,4 +1,4 @@
-# AnyRail editor 0.1.1
+# AnyRail editor 0.1.2
 
 Experimental Python 3.11+ utility for the observed Boost archive variant of native AnyRail plans.
 Run from this folder. Keep the original and review each output in AnyRail.

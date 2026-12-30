@@ -138,7 +138,10 @@ def read(path, skip=None, z_range=None, main_section="Mainline", district_map=No
             back = p["ends"][pt]["a"] + math.pi
             legs = [k for k in range(4) if k != pt]
             centre = min(legs, key=lambda k: abs(math.remainder(p["ends"][k]["a"] - back, math.tau)))
-            one, two = [k for k in legs if k != centre]
+            # the right-hand leg first, seen from the points: AnyRail may write a part's ends in another order on a save
+            on = (at[centre][0] - at[pt][0], at[centre][1] - at[pt][1])
+            one, two = sorted((k for k in legs if k != centre), reverse=True,
+                              key=lambda k: cross(on, unit(at[k][0] - at[pt][0], at[k][1] - at[pt][1])))
             third = lambda t: tuple(at[pt][j] + (at[centre][j] - at[pt][j]) * t for j in (0, 1))   # noqa: E731
             first = turnout("TO_3W", f"T{i}", at[pt], third(0.4), at[one], p, third(0.2))       # where the export
             second = turnout("TO_3W", f"T{i}b", third(0.3), at[centre], at[two], p, third(0.5))  # draws the halves
