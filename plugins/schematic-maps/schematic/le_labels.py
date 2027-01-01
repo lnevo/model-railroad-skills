@@ -92,7 +92,7 @@ Options, a band's `le_labels` over the page's (all optional; unknown keys stop):
      "block_contents": true, "block_contents_size": 13, "block_contents_text": "OCS-1234",
      "block_contents_short": "OCS-1", "names_last": false, "name_columns": [], "name_steps": [], "lamp_columns": [],
      "lamp_size": [10, 10], "numbers_below": [], "optional_block_contents": [], "crowded_block_contents": [], "extra_steps": [],
-     "extra_follow": [], "hidden_names": [], "names_first": []}
+     "extra_follow": [], "hidden_names": [], "names_first": [], "faults_left_out": false}
 A band's options, each over the one before: DEFAULTS, the page's `le_labels`, the band's own `le_labels`, and its
 entry of the band preference `le_band_labels` ({band key: le_labels object}, le_prefs: for one preferences file that
 sets the page and several bands, where a flat le_labels reaches them all); a key in both of the band's own stops.
@@ -101,6 +101,8 @@ In such a file the flat le_labels is the page's and each of those bands' own at 
 `hidden_names` (a band's: track names): the Layout Editor panel draws no name for those tracks (hide_names marks
 them before le.panel draws: no label, no room kept, name_room passes them by); the name itself stays, for block
 names and helix joins. A name on no track of the band stops.
+`faults_left_out`, true on every band: a label or icon with no clean spot, or that the check finds at fault, is left
+out and logged instead of stopping, for a panel that is of use without it.
 `extra_steps` and `extra_follow` (a band's own, like names_last): caller's items that step along one slope, which le
 places through le_prefs.extra_steps (see there); this module only checks them.
 `optional_block_contents` (a band's: blocks that band draws): blocks whose block contents icon is left out (logged,
@@ -170,13 +172,21 @@ DEFAULTS = {"switch_prefix": "", "switch_size": 9, "switch_bold": True, "station
             "block_contents_short": "OCS-1", "names_last": False, "name_columns": [], "name_steps": [],
             "lamp_columns": [],
             "lamp_size": [10, 10], "numbers_below": [], "optional_block_contents": [], "crowded_block_contents": [], "extra_steps": [],
-            "extra_follow": [], "hidden_names": [], "names_first": []}
+            "extra_follow": [], "hidden_names": [], "names_first": [], "faults_left_out": False}
 # a band's own le_labels keys: the page's may not set them
 BAND_ONLY = ("names_last", "extra_steps", "extra_follow", "hidden_names",
              "names_first")
 BCI_CLASS = "jmri.jmrit.display.configurexml.BlockContentsIconXml"
 ICON_KIND = "a block contents icon"     # a block contents icon's kind among the reasons a spot is not clean
 STATION_KIND = "a station name"         # a station name's kind (station_gap keeps them apart)
+
+
+class LabelFault(SchematicError):
+    """A fault verify found, with the `boxes` of what is at fault."""
+
+    def __init__(self, text, *boxes):
+        super().__init__(text)
+        self.boxes = boxes
 
 
 # ---------------------------------------------------------------- options
@@ -240,7 +250,7 @@ def _check(where, o):
         elif k == "station_gap":
             if isinstance(v, bool) or not isinstance(v, int) or not PAD <= v <= 100:
                 raise SchematicError(f"{where}: le_labels: station_gap must be whole px from {PAD} to 100, not {v!r}")
-        elif k in ("switch_bold", "block_contents", "names_last"):
+        elif k in ("switch_bold", "block_contents", "names_last", "faults_left_out"):
             if not isinstance(v, bool):
                 raise SchematicError(f"{where}: le_labels: {k} must be true or false, not {v!r}")
         elif k.endswith("_size"):
@@ -963,9 +973,12 @@ def place(P, bands, opts, strict=True, extras=None, by_band=False):
     failed = [(k, msg) for k, msg in failed if k not in crowded]
     P.log += [n for n in notes if n.endswith("(crowded_block_contents)")]
     notes = [n for n in notes if not n.endswith("(crowded_block_contents)")]
-    if failed and strict:
+    lenient = bool(opts) and all(o["faults_left_out"] for o in opts)
+    if failed and strict and not lenient:
         raise SchematicError(failed[0][1] + (f" (and {len(failed) - 1} more)" if len(failed) > 1 else ""))
     P.labels_unplaced = [(k, msg) for k, msg in failed]
+    if lenient:
+        P.log += [f"{msg} (left out)" for _k, msg in failed]
     P.lamps = list(L.reserved)
     P.names_skipped = [msg for k, msg in skipped if k[0] == "name"]
     P.bcis_skipped = [msg for k, msg in skipped if k[0] == "bci"]
@@ -979,7 +992,7 @@ def place(P, bands, opts, strict=True, extras=None, by_band=False):
             x0, y0, x1, y1 = label_box(lb)
             lb["box"] = (x0, y0, x1 - x0, y1 - y0)
     if strict:              # not strict, items may be missing: the caller only looks at what does not fit
-        verify(P)
+        (verify_or_leave_out if lenient else verify)(P)
 
 
 def optional_icons(P, L, bands, opts):
@@ -1788,6 +1801,20 @@ def settle_end_labels(P):
                 break
 
 
+def verify_or_leave_out(P):
+    """verify, each label or block contents icon at fault left out and logged (`faults_left_out`) until none is."""
+    while True:
+        try:
+            return verify(P)
+        except LabelFault as e:
+            at = next(((items, x) for box in e.boxes for items in (P.labels, P.bcis) for x in items
+                       if box_of(*x["box"]) == box), None)
+            if at is None:
+                raise
+            at[0].remove(at[1])
+            P.log.append(f"{e} (left out)")
+
+
 def verify(P):
     """From scratch: every label and block contents icon lies inside the panel, and none le_labels placed over a
     helix or connector circle; no two of the labels, block contents
@@ -1805,7 +1832,7 @@ def verify(P):
     things += [(box_of(*lp["box"]), f"lamp of {lp['track']}", "lamp") for lp in getattr(P, "lamps", [])]
     for box, what, kind in things:
         if kind != "mast" and (box[0] < 0 or box[1] < 0 or box[2] > P.size[0] or box[3] > P.size[1]):
-            raise SchematicError(f"le labels: {what} lies outside the {P.size[0]}x{P.size[1]} px panel")
+            raise LabelFault(f"le labels: {what} lies outside the {P.size[0]}x{P.size[1]} px panel", box)
     standing = {f"block contents of {b['block']}": b["block"] for b in P.bcis if b.get("on_track")}
     standing.update({f"item {e['id']}": e["block"] for e in getattr(P, "extras", []) if e.get("on_track")})
     things += [(box_of(*m["box"]), f"mast {m['mast']}'s icon", "mast") for m in P.masts]
@@ -1817,15 +1844,15 @@ def verify(P):
             if "crowded" in (kind, things[j][2]):              # crowded_block_contents: overlaps allowed
                 continue
             if boxes_overlap(box, other, -OVERLAP):
-                raise SchematicError(f"le labels: {what} overlaps {things[j][1]}")
+                raise LabelFault(f"le labels: {what} overlaps {things[j][1]}", box, other)
         seen.add(box, i)
     named = [lb for lb in P.labels if lb["kind"] == "station"]
     for i, a in enumerate(named):           # station_gap: each station name that far from every other
         for b in named[i + 1:]:
             gap = max(a.get("gap", PAD), b.get("gap", PAD))
             if gap > PAD and boxes_overlap(box_of(*a["box"]), box_of(*b["box"]), gap - OVERLAP):
-                raise SchematicError(f"le labels: station names {a['text']!r} and {b['text']!r} stand nearer "
-                                     f"than their station_gap, {gap} px")
+                raise LabelFault(f"le labels: station names {a['text']!r} and {b['text']!r} stand nearer "
+                                 f"than their station_gap, {gap} px", box_of(*b["box"]))
     ink = track_ink(P, world)
     shapes = [(tuple(sh["centre"]), sh["r"]) for sh in P.shapes]
     for box, what, kind in things:
@@ -1834,16 +1861,16 @@ def verify(P):
         if kind != "fixed":                 # a connector's letter stands in its circle on purpose
             for c, r in shapes:
                 if point_gap(box, c) < r:
-                    raise SchematicError(f"le labels: {what} lies over a circle (helix or connector end)")
+                    raise LabelFault(f"le labels: {what} lies over a circle (helix or connector end)", box)
         clear = 1.0 if kind == "fixed" else CLEAR - 0.01
         for _b, (a, b, on, blk) in ink.near(box, max(clear, TURNOUT_R)):
             if blk is not None and standing.get(what) == blk:     # a block contents icon on its own block's track
                 continue
             if b is None:
                 if kind != "fixed" and point_gap(box, a) < TURNOUT_R - 0.01:
-                    raise SchematicError(f"le labels: {what} lies on {on}")
+                    raise LabelFault(f"le labels: {what} lies on {on}", box)
             elif within(a, b, box, clear):
-                raise SchematicError(f"le labels: {what} lies on {on}")
+                raise LabelFault(f"le labels: {what} lies on {on}", box)
 
 
 # ---------------------------------------------------------------- XML

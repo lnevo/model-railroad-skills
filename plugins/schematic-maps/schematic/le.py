@@ -26,7 +26,7 @@ Ends. A track end is an end bumper. Connector letters and helix tracks that appe
 a hidden track segment between two anchors (the panel stays one connected railroad); a helix end is marked by a
 circle, and joined or not, each connector or helix end is labelled where it goes.
 
-Names (optional, by band key, the first word of the band title):
+Names (optional, by band key, the first word of the band title, or by the whole title where two bands share it):
     {"Main": {"turnouts": {node: turnout name}, "os": {node: OS block}, "normal": {node: "B" or "C"},
               "blocks": {strand id: [block, ...]}, "lengths": {block: real length, any one unit},
               "masts": [{"mast": name, "facing": block, "protects": [block, ...], "kind": ..., "hidden": ...,
@@ -474,9 +474,14 @@ def one_crossover(band, key, pref, number):
                              + "; relabel one so each crossover has its own number")
 
 
+def names_key(names, title):
+    """The key of a band's entry in `names`: its whole title where `names` has that, else its band key."""
+    return title if title in names else band_key(title)
+
+
 def check_names(bands, names):
     """Stop on a names file that names a band, a section, a switch or a track that is not there."""
-    keys = {band_key(t): band for t, band, _ in bands}
+    keys = {names_key(names, t): band for t, band, _ in bands}
     seen_masts, seen_idents = {}, {}
     unknown = set(names) - set(keys)
     if unknown:
@@ -1972,10 +1977,10 @@ def _draw(P, bands, names, cell, row, page, masts, gap=BAND_GAP, widen=None):
     check_names(bands, names)
     align = check_band_align(bands, page)
     shared = plan_shared(P, bands, names, page)
-    unjoined = {bi for bi, (t, _b, _o) in enumerate(bands) if names.get(band_key(t), {}).get("joins") == "none"}
+    unjoined = {bi for bi, (t, _b, _o) in enumerate(bands) if names.get(names_key(names, t), {}).get("joins") == "none"}
     pairs = partners(bands)
     for (bi, _n), (bj, _m) in sorted(pairs.items()):
-        if bi in unjoined and bj not in unjoined and names.get(band_key(bands[bj][0]), {}).get("joins") == "other":
+        if bi in unjoined and bj not in unjoined and names.get(names_key(names, bands[bj][0]), {}).get("joins") == "other":
             raise SchematicError(f"{bands[bi][0]} draws its ends unjoined (joins \"none\") but {bands[bj][0]} asks "
                                  "for the other band's block on their joins (joins \"other\"): there is no join; set "
                                  "both to \"none\", or neither")
@@ -1990,7 +1995,7 @@ def _draw(P, bands, names, cell, row, page, masts, gap=BAND_GAP, widen=None):
     # crossover's defaults, checked as the CATS panel checks them (core.check_default_xovers)
     entries = []
     for bi, (t, band, _) in enumerate(bands):
-        g = names.get(band_key(t), {})
+        g = names.get(names_key(names, t), {})
         for n, corners in sorted(xover_blocks(band, g).items()):
             if n not in (g.get("xover_blocks") or {}):
                 entries.append((bi, n, "ABCD"))
@@ -2017,7 +2022,7 @@ def _draw(P, bands, names, cell, row, page, masts, gap=BAND_GAP, widen=None):
         turned = key in page.get("rotate_bands", ())
         P.cur = bi
         P.cellx[bi] = cellx
-        Band(P, bi, title, band, names.get(key, {}), defaults, joined, cellx, row, turned, ends, opts,
+        Band(P, bi, title, band, names.get(names_key(names, title), {}), defaults, joined, cellx, row, turned, ends, opts,
              drawn[bi]).build()
         boxes.append(extent(P, bi, room=True))
     # move each band into place: its whole box (labels, circles and arcs too) centred on the widest box, each band
@@ -2036,7 +2041,7 @@ def _draw(P, bands, names, cell, row, page, masts, gap=BAND_GAP, widen=None):
         if (bi, n) > (bj, m):
             continue
         a, b = ends[(bi, n)], ends[(bj, m)]
-        mine, theirs = (names.get(band_key(bands[k][0]), {}).get("joins") == "other" for k in (bi, bj))
+        mine, theirs = (names.get(names_key(names, bands[k][0]), {}).get("joins") == "other" for k in (bi, bj))
         if mine and theirs:
             raise SchematicError(f"{bands[bi][0]} and {bands[bj][0]} both give their joins the other band's block: "
                                  "set \"joins\": \"other\" on one of them")
@@ -2079,7 +2084,7 @@ def plan_shared(P, bands, names, page):
     more than two. The two switches of one single crossover given one name are one turnout."""
     count, bands_of = defaultdict(int), defaultdict(list)
     for bi, (title, band, _) in enumerate(bands):
-        given = (names.get(band_key(title)) or {}).get("turnouts") or {}
+        given = (names.get(names_key(names, title)) or {}).get("turnouts") or {}
         partner = {}
         for _sid, u, v in crossover_pairs(band):
             if given.get(u) is not None and given.get(u) == given.get(v):
@@ -2093,7 +2098,7 @@ def plan_shared(P, bands, names, page):
             bands_of[name].append(bi)
     undrawn = [k for k in le_prefs.known_bands(bands, page) if k not in {band_key(t) for t, _, _ in bands}]
     for bi, (title, _, _) in enumerate(bands):
-        listed = (names.get(band_key(title)) or {}).get("shared_turnouts") or []
+        listed = (names.get(names_key(names, title)) or {}).get("shared_turnouts") or []
         for name in sorted(count):
             if count[name] > 1 and bi in bands_of[name] and name not in listed:
                 raise SchematicError(f"{title}: turnout name {name!r} is given to {count[name]} turnouts, but this "
@@ -2147,7 +2152,7 @@ def give_idents(P, bands, names):
 
     seg_of = {s["ident"]: s for s in P.segments}
     for bi, (title, _, _) in enumerate(bands):
-        idents = names.get(band_key(title), {}).get("idents") or {}
+        idents = names.get(names_key(names, title), {}).get("idents") or {}
         if not idents:
             continue
         mine_pts = {k: p for k, p in P.points.items() if p["band"] == bi}
@@ -2306,7 +2311,7 @@ def place_masts(P, bands, names):
 
     taken = set()
     for bi, (title, _, _) in enumerate(bands):
-        want = names.get(band_key(title), {}).get("masts") or []
+        want = names.get(names_key(names, title), {}).get("masts") or []
         if not want:
             continue
         mine = {t["ident"] for t in P.turnouts if t["band"] == bi} | \

@@ -10,7 +10,7 @@
     python3 -m schematic propose GRAPH.json NAME OUT.json --data DIR --train-cm N [--ends WEST EAST]
                               the main line and the interlockings, to save in the plan overrides and correct
     python3 -m schematic tables GRAPH.json NAME OUT.xml --data DIR [--logic STORE.xml]
-                              the JMRI tables: blocks, turnouts, sensors, signal heads and masts
+                              the JMRI tables and panel: blocks, turnouts, sensors, signal heads and masts
     python3 -m schematic draw OUT.svg --data DIR GRAPH.json:NAME [GRAPH.json:NAME ...] [--no-preferences]
     python3 -m schematic detail OUT --data DIR GRAPH.json:NAME ... [--station NAME ...] [--switches N ... --name TITLE]
     python3 -m schematic cats OUT.xml --data DIR GRAPH.json:NAME ... [--band TITLE ...] [--bindings FILE.json]
@@ -122,7 +122,7 @@ def run(argv=None):
     p.add_argument("--ends", nargs=2, metavar=("WEST", "EAST"),
                    help="the main line's two ends, a switch or a track end each, where the plan marks no main track")
 
-    p = sub.add_parser("tables", help="the JMRI tables of a plan: blocks, turnouts, sensors, signal heads and masts")
+    p = sub.add_parser("tables", help="the JMRI tables and panel of a plan: blocks, turnouts, sensors, signal heads and masts")
     p.add_argument("graph")
     p.add_argument("name", help="stem of the plan overrides file in --data, which holds the owner's facts")
     p.add_argument("out")

@@ -16,10 +16,11 @@ KINDS = ("one-searchlight", "one-low", "two-searchlight", "two-low", HIDDEN)   #
 
 
 class MastType(NamedTuple):
-    """A mast type of a JMRI signal system: its `name`, how many signal `heads` it is built on, and the aspects that
-    must be turned `off` on every mast of it."""
+    """A mast type of a JMRI signal system: its `name`, how many signal `heads` it is built on, its `icon` as JMRI
+    draws it upright (width, height in px), and the aspects that must be turned `off` on every mast of it."""
     name: str
     heads: int
+    icon: tuple[int, int]
     off: tuple[str, ...] = ()
 
 
@@ -35,26 +36,28 @@ def _masts(high: MastType, dwarf: MastType, high_two: MastType, dwarf_two: MastT
     return dict(zip(KINDS, (high, dwarf, high_two, dwarf_two, dwarf)))
 
 
-_SL_1A = MastType("SL-1A", 1, ("Restricting",))     # left on, a diverging route to a clear signal shows Restricting
-_SL_2A = MastType("SL-2A", 2)
+# left on, a diverging route to a clear signal shows Restricting
+_SL_1A = MastType("SL-1A", 1, (12, 47), ("Restricting",))
+_SL_2A = MastType("SL-2A", 2, (12, 47))
 
 SYSTEMS: dict[str, System] = {
     "basic": System(
         "basic",
-        _masts(MastType("one-searchlight", 1), MastType("one-low", 1), MastType("two-searchlight", 2),
-               MastType("two-low", 2)),
+        _masts(MastType("one-searchlight", 1, (12, 40)), MastType("one-low", 1, (12, 17)),
+               MastType("two-searchlight", 2, (12, 40)), MastType("two-low", 2, (12, 28))),
         "Restricted",
         "A signal gives no warning that the next one shows Approach or a diverging route."),
     "CSX-1998": System(
         "CSX-1998",
-        _masts(MastType("CLS-3-hi", 1), MastType("CLS-3-lo", 1), MastType("CLS-3-3-hi", 2), MastType("CLS-3-3-lo", 2)),
+        _masts(MastType("CLS-3-hi", 1, (12, 48)), MastType("CLS-3-lo", 1, (12, 25)),
+               MastType("CLS-3-3-hi", 2, (12, 60)), MastType("CLS-3-3-lo", 2, (12, 46))),
         "Medium",
         "On two heads a diverging route can show an aspect for a straight one, depending on the next signal. On a "
         "two-head dwarf a straight route up to a Stop shows a diverging aspect."),
     "CSX-1998-three-heads": System(
         "CSX-1998",
-        _masts(MastType("CLS-3-hi", 1), MastType("CLS-3-lo", 1), MastType("CLS-3-3-3-hi", 3),
-               MastType("CLS-3-3-lo", 2)),
+        _masts(MastType("CLS-3-hi", 1, (12, 48)), MastType("CLS-3-lo", 1, (12, 25)),
+               MastType("CLS-3-3-3-hi", 3, (12, 70)), MastType("CLS-3-3-lo", 2, (12, 46))),
         "Medium",
         "High masts have three heads where a route can diverge. Dwarfs have two, and these can show a diverging route "
         "an aspect for a straight one, and a straight route up to a Stop a diverging one."),
