@@ -73,6 +73,12 @@ Results on AnyRail's 38 example layouts, with credits and every sheet: [`docs/an
 
 Since 0.1.53 the solve draws the same sheets faster than 0.1.52 did: the column search prices a move from the tracks it moves, a clearance rule is tested without spreading the columns, the row search stops one sweep after its last gain and skips a leg it cannot win with, and the turnback search drops a set of runs that cannot face round its loops before trying it. A big band (100 switches or more, or 20 or more independent loops) gets a lighter search, logged as a warning: only its 3 cheapest orientations that settle are laid out, the row search tries its other starts in the first round only, and a switch tried with its other leg level re-solves only the rows next to it. Smaller bands are drawn as before.
 
+Since 0.1.82 a script that builds JMRI and CATS panels finds three more pieces here. No command uses them, and drawings are unchanged.
+
+- `schematic.mast_check.check_masts` stops when a mast of a Layout Editor panel is not in the one slot that fits it: the slot JMRI resolves to its blocks, on its switch's turnout and leg. `check_unplaced` stops on a mast the panel could not place.
+- `schematic.cats_devices` makes the parts of a CATS bindings file that come from JMRI devices: a switch's routes from its turnout, the leg each switch and crossover half is closed and thrown on (`switch_legs`), a block's IOSPECs from its sensor, and the signal template for each JMRI `basic` mast type.
+- `jython/discover_sml.py` runs inside PanelPro. It discovers the Signal Mast Logic of the loaded tables and can store them and quit, for a run with nobody at the screen; its first lines list the settings. It commands no turnout or signal.
+
 Since 0.1.81 a script can write and check a JMRI tables file. No command uses this yet, and drawings and panels are unchanged.
 
 - `schematic.jmri_xml` has the form JMRI 5.16 stores: the file's first lines and root, the sections with their class names, the order of the beans (`jmri_sort`) and the indent (`finish`). It writes blocks, layout blocks and masts (`block_beans`, `mast_bean`), any other bean (`bean`), and a LogixNG that sets sensors and turnouts when the file is loaded (`start_logixng`). `check_names` stops on a name given twice, and `unbound` lists the names a panel uses that no bean has. Names, comments, lengths and colours are arguments.
