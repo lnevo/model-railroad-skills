@@ -185,7 +185,8 @@ def letter_order(t: Track, half: int, leg: str) -> tuple[Any, ...]:
 
 def tracks(bands: Bands, joined: Joined, helix_tag: Mapping[int, str], levels: Levels) -> list[Track]:
     """One entry per track of the bands `levels` holds (a track cut by a connector counted once); `helix_tag`
-    ({level: tag}) says what a helix end on each level is called."""
+    ({level: tag}) says what a helix end on each level is called. `cm` and `strands` are those drawn on the entry's own
+    band, the first that holds the track."""
     found: list[Track] = []
     seen: set[tuple[str, ...]] = set()
     for bi, (title, band, _) in enumerate(bands):

@@ -26,6 +26,12 @@ class Runs(unittest.TestCase):
         self.assertIn((("end1", "A"), [("s1", False)], ("sw1", "A")), runs)
         self.assertEqual(sorted(s for _a, chain, _b in runs for s, _r in chain), ["s1", "s2", "s3", "s4"])
 
+    def test_tracks_drawn_away_from_a_turnback_are_one_run(self):
+        band = {"nodes": {"S": {"kind": "switch"}, "T": {"kind": "switch"}, "tb": {"kind": "turnL"}},
+                "strands": {"a": strand(("tb", 0), ("S", "A")), "b": strand(("tb", 1), ("T", "C"))}}
+        self.assertIn(plan_tracks.runs(band), ([(("S", "A"), [("a", True), ("b", False)], ("T", "C"))],
+                                               [(("T", "C"), [("b", True), ("a", False)], ("S", "A"))]))
+
     def test_skipped_tracks_start_no_run(self):
         runs = plan_tracks.runs(BAND, skip={"s2"})
         self.assertNotIn("s2", [s for _a, chain, _b in runs for s, _r in chain])
