@@ -74,11 +74,11 @@ Results on AnyRail's 38 example layouts, with credits and every sheet: [`docs/an
 
 Since 0.1.53 the solve draws the same sheets faster than 0.1.52 did: the column search prices a move from the tracks it moves, a clearance rule is tested without spreading the columns, the row search stops one sweep after its last gain and skips a leg it cannot win with, and the turnback search drops a set of runs that cannot face round its loops before trying it. A big band (100 switches or more, or 20 or more independent loops) gets a lighter search, logged as a warning: only its 3 cheapest orientations that settle are laid out, the row search tries its other starts in the first round only, and a switch tried with its other leg level re-solves only the rows next to it. Smaller bands are drawn as before.
 
-Since 0.1.86 `schematic tables` also writes the bindings of a CATS panel, with `--cats-bindings b.json`. `schematic cats panel.xml --data DIR graph.json:NAME --bindings b.json --templates-from desk.xml` then draws a CATS panel on the same turnouts, sensors and masts. Run both commands again when the plan changes.
+Since 0.1.86 `schematic tables` also writes the bindings of a CATS panel, with `--cats-bindings b.json`. `schematic cats panel.xml --data DIR graph.json:NAME --bindings b.json` then draws a CATS panel on the same turnouts, sensors and masts. Run both commands again when the plan changes.
 
 - The blocks and the closed leg of each switch are those of the Layout Editor panel. A track too short for a block of its own between its neighbours gets more cells. The middle of a double crossover (`OS 6 X`) has no detector.
 - CATS reads a switch from its turnout's state in JMRI: from the sensors given as `feedback`, or the last command where there are none.
-- `desk.xml` is a CATS panel that has the signal templates named `single` and `double`. They fit the `basic` signal system only (see the table below). Hidden masts are left out.
+- The CATS panel holds the signal templates its masts use, `single` and `double`, for the `basic` signal system only (see the table below). With `--templates-from` they come from that panel instead. Hidden masts are left out.
 - CATS reads internal, MQTT and LCC names as JMRI writes them. Load the tables before the CATS panel.
 
 Since 0.1.85 the file `schematic tables` writes also holds the Layout Editor panel, drawn as `schematic le` draws it and bound to the blocks, turnouts and masts of the same file, so stock JMRI 5.16 needs only the one file. It stops, with the reason, when a mast fits no slot.

@@ -126,18 +126,18 @@ class Names(unittest.TestCase):
 class Command(unittest.TestCase):
     def test_the_option_writes_them_and_cats_reads_them(self):
         with TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()) as out:
-            graph, t, b, desk, panel = (str(Path(folder) / n) for n in ("g.json", "t.xml", "b.json", "d.xml", "p.xml"))
+            graph, t, b, panel = (str(Path(folder) / n) for n in ("g.json", "t.xml", "b.json", "p.xml"))
             Path(graph).write_text(json.dumps(helpers.graph()))
-            doc = ET.Element("DOCUMENT")
-            doc.extend(TEMPLATES)
-            ET.ElementTree(doc).write(desk)
             data = ["--data", str(helpers.data_with_signals())]
             self.assertEqual(cli.run(["tables", graph, "example", t, *data]), 0)
             alone = Path(t).read_bytes()
             self.assertEqual(cli.run(["tables", graph, "example", t, *data, "--cats-bindings", b]), 0)
             self.assertEqual(Path(t).read_bytes(), alone)
-            self.assertEqual(cli.run(["cats", panel, *data, f"{graph}:example", "--bindings", b,
-                                      "--templates-from", desk]), 0)
+            self.assertEqual(cli.run(["cats", panel, *data, f"{graph}:example", "--bindings", b]), 0)
+            doc = ET.parse(panel).getroot()
+        held = {e.get("TEMPLATENAME"): int(e.get("TEMPLATEHEADS")) for e in doc.iter("SIGNALTEMPLATE")}
+        self.assertEqual(held, {"single": 1, "double": 2})
+        self.assertEqual({e.text for e in doc.iter("PHYSIGNAL")}, set(held))
         self.assertIn("bound: 36 block sensors, 15 switch points, 22 masts", out.getvalue())
 
 

@@ -55,10 +55,6 @@ def bindings(root: ET.Element, drawing: tables_panel.Drawing, masts: MastPlan,
     if types:
         notes.append(f"CATS bindings: no CATS signal template for {system.folder} {', '.join(types)}: these signals are "
                      "on the CATS panel, but CATS does not set them")
-    elif out["masts"]:
-        names = sorted({m["template"] for m in out["masts"].values()})
-        notes.append(f"CATS bindings: the signals use the templates {' and '.join(names)}; give `schematic cats` a CATS "
-                     "panel that has them, with --templates-from")
     return out, notes
 
 

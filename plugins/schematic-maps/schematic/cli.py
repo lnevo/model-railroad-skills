@@ -29,6 +29,7 @@ from pathlib import Path
 
 from . import (any_graph, anyplan, cats, detail, le, fingerprint, label_check, layers, like, panel_reader, pieces, plan_reader, propose,
                report, sheet, signal_reader, tables)
+from .cats_templates import basic_templates
 from .core import SchematicError
 from .plan_reader import PlanError
 
@@ -158,7 +159,8 @@ def run(argv=None):
     p.add_argument("--band", action="append", help="draw only bands whose title starts with this (repeat; default all)")
     p.add_argument("--discipline", default="CTC", choices=cats.DISCIPLINES, help="the blocks' CATS discipline (default CTC)")
     p.add_argument("--bindings", help="JSON: switch routes, block sensors and names, masts (see the README)")
-    p.add_argument("--templates-from", help="a CATS panel whose SIGNALTEMPLATE and JMRINAME elements are copied in")
+    p.add_argument("--templates-from", help="a CATS panel whose SIGNALTEMPLATE and JMRINAME elements are copied in "
+                        "(default: the plugin's own templates, for JMRI's basic signals)")
     p.add_argument("--cells-per-unit", type=int,
                    help="CATS cells per schematic grid unit, 1 or an even number: 2 (default) leaves a free row under "
                         "each track for its name; 1 is half the size each way, with names placed on the track, to fit "
@@ -356,6 +358,8 @@ def run(argv=None):
                 raise SchematicError(f"the desk has {len(found)} fault(s), listed above; nothing written")
             if fit:
                 cats.check_fit(pnl, *fit)
+            if not a.templates_from:
+                header = basic_templates({s["template"] for s in pnl.signals.values()})
             cats.write(pnl, a.out, a.discipline, header, window)
             cols, rows = cats.shown(pnl)
             print(", ".join(t for t, _, _ in bands) + ": " + cats.summary(pnl) +
