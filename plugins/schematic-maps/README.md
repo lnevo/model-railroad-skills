@@ -103,7 +103,12 @@ Since 0.1.84 `schematic tables` writes the JMRI tables of a plan: an occupancy b
   "turnouts": {"6": "M2T60"},
   "feedback": {"6": ["M2S61", "M2S62"]},
   "sensors": {"Track 1-2": "M2S100"}
-}
+},
+"exceptions": [
+  {"give": "Track 4-8", "to": "OS 4", "reason": "no gap at switch 4"},
+  {"give": "Track 1-2", "to": "OS 1", "cm": 40, "reason": "the gap is 40 cm east of switch 1"},
+  {"no_mast": "Mast 7LB", "reason": "no room beside the passing track"}
+]
 ```
 
 - Every switch needs a number, which its masts are named from: a `relabel` edit gives one to a switch labelled `T0`.
@@ -114,6 +119,12 @@ Since 0.1.84 `schematic tables` writes the JMRI tables of a plan: an occupancy b
 - `direction_breaks`: the tracks that turn a train back, each by the switch legs at its two ends. Left out, they are the balloon loops, which leave a switch and come back to it.
 - `connections`: the prefix of each JMRI connection and its kind: `mqtt`, `lcc` or `internal`. `I`, for internal, is always there.
 - `devices`: system names as JMRI has them, prefix and all, by switch number or block name. `feedback` is the sensor that is active when the switch is thrown, then the one active when it is closed; one alone is enough. One detector may be given to several blocks, as with the four corners of a double crossover (`OS 6a` to `OS 6d`). A switch or block the plan does not have stops with the names it has.
+- `exceptions` (since 0.1.87): where your railroad differs from the rules for blocks and masts, one row each with its `reason`. Track, block and mast names are those of the tables. A row that matches nothing stops, and its message gives its line in the list and the names there are.
+  - `give`: a track is part of the block of the switch at one end, `to`. With `cm` only that length of it at that switch is. Two rows for one track, one to each end, share it evenly. It stops where a mast then stands inside the block: add a `no_mast` row for that mast, or leave the track as it is.
+  - `no_mast`: a home mast is left out. Use its name as it was before any was left out: without `Mast 7LB`, `Mast 7LA` becomes `Mast 7L`. The two masts where a balloon loop leaves its switch go together.
+  - `split`: a track is two blocks, `{"split": "Track 9-11"}`. Only a track drawn with one turnback can be split, and it parts there. A balloon loop is two blocks already.
+  - `exit_dwarf`: a dwarf signal lets a train out of a spur, `{"exit_dwarf": "Track 21 Spur"}`.
+  - `running`: a track counts as running track, so its masts are high, `{"running": "Track 5 Loop"}`.
 - A turnout or occupancy sensor left out is internal, so the panel can be tried without hardware. Nothing reports an internal one, so the file holds a LogixNG, `IQ$Start`, that sets these sensors inactive and these turnouts closed when it is loaded. It sets nothing on a connection.
 - Names follow the plan: `Switch 6`, `Track 1-2 occupied`, `Mast 2R`, `Head 2R 1`, and `Bumper 8 Spur` for the hidden mast at the buffer stop of Track 8 Spur. A helix track drawn on two levels is one block, its length with `helix_length_in`. Intermediates are numbered from the mileposts (`milepost_origin`, `milepost_branches`), which need not be drawn.
 - `--logic` takes a file JMRI stored after discovering Signal Mast Logic, puts its logic in the tables, and names the masts it has none for. It stops when a mast has gone since.

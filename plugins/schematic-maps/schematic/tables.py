@@ -15,6 +15,7 @@ and adds the Layout Editor panel bound to them (tables_panel). The facts are key
     "devices": {"turnouts": {"6": "M2T60"},         system names as JMRI has them, by switch number
                 "feedback": {"6": ["M2S61", "M2S62"]},  the sensor active when it is thrown, then the one when closed
                 "sensors": {"OS 6a": "M2S100"}}     occupancy, by block
+    "exceptions": [{"no_mast": "Mast 7LB", "reason": ".."}]     to the block and mast rules, as the module exceptions has
 
 A turnout or occupancy sensor with no name given is internal. Nothing reports an internal one, and a block whose sensor
 is unknown holds its signals at Stop, so a LogixNG sets each internal occupancy sensor inactive and each internal turnout
@@ -32,13 +33,14 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from . import (block_layer, cats_tables, direction_breaks, jmri_sml, jmri_xml, le, mast_plan, mileposts, plan_tracks, propose, sheet,
-               tables_panel)
+from . import (block_layer, cats_tables, direction_breaks, exceptions, jmri_sml, jmri_xml, le, mast_plan, mileposts,
+               plan_tracks, propose, sheet, tables_panel)
+from .block_overrides import mast_exceptions, split_edges
 from .cats_devices import split_system_name
 from .cats_templates import LOGICS
 from .core import SchematicError, number_order, xover_names
 from .jmri_xml import SectionKey, sub
-from .mast_rule import Drawn, Rules, home_masts, home_posts
+from .mast_rule import Drawn, Rules, home_posts
 from .signal_systems import HIDDEN, SYSTEMS, System
 
 CONNECTIONS: dict[str, dict[str, SectionKey]] = {       # {kind: {a system name's type letter: its section}}
@@ -124,6 +126,7 @@ def read_plan(graph: str | Path, name: str, data: str | Path) -> Plan:
     """The blocks and masts of plan graph `graph`, whose layer files in `data` are `name`'s."""
     opts = sheet.options(name, data, preferences=False)
     long_cm = train_cm(opts)
+    rows = exceptions.read(opts)
     asked = propose.propose(graph, opts, long_cm)
     guessed = not opts.get("main_route")
     opts["main_route"] = asked.main_route
@@ -141,9 +144,11 @@ def read_plan(graph: str | Path, name: str, data: str | Path) -> Plan:
     corners = {number: {leg: b for leg, b in xover_names(band["nodes"][n], n).items() if leg != "X"}
                for (_t, band, _o), got in zip(bands, numbers) for n, number in got.items()
                if band["nodes"][n]["kind"] == "dx"}
-    rules = Rules(asked.interlockings, long_cm, corners)
-    home = home_masts(drawn, rules)
-    layer = block_layer.layer(bands, found, levels, corners=corners, posts=home_posts(home))
+    given = exceptions.overrides(rows, found, corners)
+    rules = Rules(asked.interlockings, long_cm, corners, frozenset(split_edges(found, levels, given).values()),
+                  given=mast_exceptions(found, levels, given))
+    home = exceptions.home_masts(rows, drawn, rules)
+    layer = block_layer.layer(bands, found, levels, given, corners=corners, posts=home_posts(home))
     naming = mast_plan.Naming(dict.fromkeys(levels.values(), mast_plan.Line()), opts.get("scale_ratio") or HO,
                               tables_panel.bumper_name)
     masts = mast_plan.plan(drawn, rules, layer, naming, home=home)
