@@ -31,7 +31,8 @@ TRACK_ENDS = ("end", "helix")                   # end_leg's keys for an end that
 
 class Track(TypedDict):
     """One track of the bands (tracks). `name` is filled by track_names or by the caller, `names` ({(band, strand):
-    name}) by a caller that keeps names of its own."""
+    name}) by a caller that keeps names of its own. `beyond`, in a track cut by a connector, is {its end at the
+    connector: the end of the track on the other band}."""
     level: int
     ends: tuple[End, End]
     legs: list[Leg]
@@ -43,6 +44,7 @@ class Track(TypedDict):
     row: int
     strands: list[str]
     trial: list[str]
+    beyond: NotRequired[dict[Leg, LegKey]]
     name: NotRequired[str]
     names: NotRequired[dict[tuple[int, str], str]]
 
@@ -119,6 +121,17 @@ def beyond_connector(bands: Bands, joined: Joined, bi: int, node: str) -> tuple[
     return bj, far_leg(other["strands"][next(iter(strands_at(other["nodes"][m]).values()))], m)
 
 
+def _pieces_beyond(bands: Bands, joined: Joined, bi: int, leg: Leg) -> tuple[LegKey, float]:
+    """(where a track that ends at `leg` of band `bi` ends past every connector, the cm it runs there): `leg` itself
+    and 0 where that is no connector `joined` pairs."""
+    key, cm = (bi, *leg), 0.0
+    while (far := beyond_connector(bands, joined, key[0], key[1])) is not None:
+        key = (far[0], *far[1])
+        band = bands[key[0]][1]
+        cm += band["strands"][strands_at(band["nodes"][key[1]])[key[2]]]["cm"]
+    return key, cm
+
+
 def end_ref(bands: Bands, joined: Joined, bi: int, node: str, helix_tag: Mapping[int, str], levels: Levels) -> End:
     """What a track ends at: ("sw", number), ("helix", its level's tag in `helix_tag`), ("open", None) where
     it goes on past the drawing or past what was read, or ("bumper", None). A connector to another band is followed to
@@ -187,8 +200,8 @@ def letter_order(t: Track, half: int, leg: str) -> tuple[Any, ...]:
 
 def tracks(bands: Bands, joined: Joined, helix_tag: Mapping[int, str], levels: Levels) -> list[Track]:
     """One entry per track of the bands `levels` holds (a track cut by a connector counted once); `helix_tag`
-    ({level: tag}) says what a helix end on each level is called. `cm` and `strands` are those drawn on the entry's own
-    band, the first that holds the track."""
+    ({level: tag}) says what a helix end on each level is called. `cm` is the whole track's, `strands`
+    those drawn on the entry's own band, the first that holds the track."""
     found: list[Track] = []
     seen: set[tuple[str, ...]] = set()
     for bi, (title, band, _) in enumerate(bands):
@@ -206,15 +219,19 @@ def tracks(bands: Bands, joined: Joined, helix_tag: Mapping[int, str], levels: L
             if key in seen:
                 continue
             seen.add(key)
-            found.append(Track(
+            far = {e: _pieces_beyond(bands, joined, bi, e) for e in (start, end)}
+            track = Track(
                 level=levels[title], ends=(a, b), legs=[start, end], band=bi,
                 plan_ends=tuple(end_leg(bands, joined, bi, e) for e in (start, end)),
-                cm=round(sum(edges.values()), 1),
+                cm=round(sum(edges.values()) + sum(cm for _leg, cm in far.values()), 1),
                 loop=start[0] == end[0] and a[0] == "sw",
                 main=any(strands[sid]["main"] for sid, _ in chain),
                 row=min(srow.get(sid, 0) for sid, _ in chain),
                 strands=[sid for sid, _ in chain],
-                trial=sorted({"Track " + e for e in edges})))
+                trial=sorted({"Track " + e for e in edges}))
+            if beyond := {e: leg for e, (leg, _cm) in far.items() if leg != (bi, *e)}:
+                track["beyond"] = beyond
+            found.append(track)
     return found
 
 
@@ -250,14 +267,19 @@ def track_key(t: Track) -> tuple[str, str] | None:
     return (sw[0], [*sw[1:], *helix, ""][0]) if sw else None
 
 
+def leg_keys(t: Track) -> list[LegKey]:
+    """The two ends of a track on the sheet, in the order of its `ends`, each past any connector."""
+    return [t.get("beyond", {}).get((n, p), (t["band"], n, p)) for n, p in t["legs"]]
+
+
 def by_leg(found: Sequence[Track]) -> dict[LegKey, Track]:
     """{(band, switch node, leg): track entry} of every track end."""
-    return {(t["band"], n, p): t for t in found for (n, p) in t["legs"]}
+    return {leg: t for t in found for leg in leg_keys(t)}
 
 
 def leg_ends(found: Sequence[Track]) -> dict[LegKey, TrackEnd]:
     """{(band, node, leg): (track, its far end)} of every track end."""
-    return {(t["band"], n, p): (t, far) for t in found for (n, p), far in zip(t["legs"], reversed(t["ends"]))}
+    return {leg: (t, far) for t in found for leg, far in zip(leg_keys(t), reversed(t["ends"]))}
 
 
 def find_track(found: Sequence[Track], key: tuple[str, str], parallel: int | None = None) -> Track:

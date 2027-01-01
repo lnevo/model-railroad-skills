@@ -24,7 +24,7 @@ class Example(unittest.TestCase):
             "2R": ("Track 1-H2", "two-searchlight"),
             "3LA": ("Track 2-6 1", "one-searchlight"), "3LB": ("Track 2-6 2", "one-searchlight"),
             "4RA": ("Track 3-6 1", "two-searchlight"), "4RB": ("Track 3-6 2", "two-searchlight"),
-            "5L": ("Track 4-5", "two-searchlight"),
+            "5LA": ("Track 4-21", "two-searchlight"), "5LB": ("Track 4-5", "two-searchlight"),
             "6R": ("Track 4-5", "two-searchlight"),
             "6LA": ("Track 5 Loop 1", "one-low"), "6LB": ("Track 5 Loop 2", "one-low"),
             "7RA": ("Track 2-6 1", "two-searchlight"), "7RB": ("Track 2-6 2", "two-searchlight"),
