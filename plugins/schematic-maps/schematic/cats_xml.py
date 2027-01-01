@@ -141,6 +141,8 @@ def to_xml(P, discipline="CTC", header=(), window=None):
                              "SIGNALTEMPLATE for (copy them in from a panel that has them)")
     ET.SubElement(root, "COMPRESSIONTAG")      # present = Compress Screen off
     ET.SubElement(root, "ROWWRAPTAG")          # present = Automatic Wrapping off
+    if P.initial_refresh:
+        ET.SubElement(root, "REFRESHTAG")       # present = Initial Refresh on
     for el in header:
         if el.tag == "JMRINAME":
             root.append(copy.deepcopy(el))

@@ -93,6 +93,7 @@ def panel(bands, scale=SCALE, bindings=None, max_cols=None, helix_blocks="one", 
     check_tracks(bands, in_block)
     P = Panel()
     P.signal_logic = bindings["signal_logic"]
+    P.initial_refresh = bindings["initial_refresh"]
     P.titles = [t for t, _b, _o in bands]
     if compact:
         P.pending = []

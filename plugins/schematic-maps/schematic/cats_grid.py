@@ -236,6 +236,7 @@ class Panel:
         self._parent = {}
         # bindings (empty without them)
         self.signal_logic = LOGICS[0]       # who works the signals
+        self.initial_refresh = False        # CATS reads the devices when it loads the panel
         self.block_info = {}                # block root -> {"station", "discipline", "occupied", "unoccupied"}
         self.route_io = {}                  # (cell, edge) of points -> {route edge: [(tag, IO)]}
         self.signals = {}                   # (cell, edge) -> {"name", "loc", "orient", "pantype", "template"}

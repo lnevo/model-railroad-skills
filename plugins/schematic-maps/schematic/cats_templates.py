@@ -23,6 +23,8 @@ import xml.etree.ElementTree as ET
 from collections.abc import Collection, Mapping
 from typing import NamedTuple
 
+from .signal_systems import SYSTEMS
+
 LOGICS = ("jmri", "cats")       # the first is the default
 DIVERGING_SPEED = "Medium"      # the SPEED of a diverging track (cats_xml), one of items/Track.java's TrackSpeed
 
@@ -139,7 +141,7 @@ def aspects(template: Template) -> dict[str, str]:
     return shown | dict.fromkeys(STOPS, "Stop")
 
 
-def held_names(template: Template) -> dict[str, str]:
+def held_names(template: Template, off: Collection[str] = ()) -> dict[str, str]:
     """{CATS's tag: the aspect to name for it} when JMRI sets the mast. CATS then looks up the aspect the mast shows and
     colours its signal as the first tag that names it (SignalTemplate.getAspectKey), and four tags of each speed are
     green. So no green tag may be the first to name an aspect for a next signal at Stop, which is yellow.
@@ -148,12 +150,15 @@ def held_names(template: Template) -> dict[str, str]:
     the name put there instead is Stop, once a red tag has named it, for else Stop would be drawn green; or
     Restricting, which JMRI's logic never sets on the one-head masts that need this. A type with neither gets no name:
     CATS's refresh then fails on that tag, which only a next route at Slow, a speed cats_xml never writes here, gives.
+
+    `off` are the aspects turned off on the masts, which JMRI refuses with an exception that stops CATS's refresh half
+    way. They are named Stop too.
     """
     shown, named = aspects(template), {}
     yellow = {row[5] for row in template.shown.values()}
     for tags in INDICATIONS.values():
         for tag in (*tags[:4], tags[6], *tags[4:6]):        # the order of AspectMap.IndicationNames
-            aspect = shown[tag]
+            aspect = "Stop" if shown[tag] in off else shown[tag]
             if tag in tags[:4] and aspect in yellow and aspect not in named.values():
                 aspect = "Stop" if "Stop" in named.values() else "Restricting" if "Restricting" in template.looks else ""
             if aspect:
@@ -164,12 +169,13 @@ def held_names(template: Template) -> dict[str, str]:
 def signal_templates(names: Collection[str], logic: str) -> list[ET.Element]:
     """The SIGNALTEMPLATE elements of the templates in `names` that TEMPLATES has, for `logic`, one of LOGICS."""
     out = []
+    off = {made.name: made.off for system in SYSTEMS.values() for made in system.masts.values()}
     for name, template in TEMPLATES.items():
         if name not in names:
             continue
         shown = aspects(template)
         made = ET.Element("SIGNALTEMPLATE", TEMPLATEKIND="Lamp", TEMPLATEHEADS=str(len(template.looks["Stop"])),
-                          TEMPLATENAME=name, **(held_names(template) if logic == "jmri" else shown))
+                          TEMPLATENAME=name, **(held_names(template, off.get(name, ())) if logic == "jmri" else shown))
         colours = ET.SubElement(made, "ASPECTMAP", **{tag: "|".join(template.looks[a]) for tag, a in shown.items()})
         if template.advance:
             colours.set("ADVANCE", "true")
