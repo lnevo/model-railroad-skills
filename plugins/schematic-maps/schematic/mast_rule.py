@@ -23,7 +23,7 @@ from .block_overrides import MastExceptions
 from .core import JUNCTION, TAU, SchematicError, number_order, switch_number
 from .mast_routes import facing_on_route
 from .plan_tracks import (Band, Bands, Joined, Leg, LegKey, Levels, Track, TrackEnd, by_leg, far_leg, leg_ends,
-                          letter_order, strands_at)
+                          leg_keys, letter_order, strands_at)
 
 
 class Drawn(NamedTuple):
@@ -149,10 +149,11 @@ def running_tracks(bands: Bands, found: Sequence[Track], cp_of: Mapping[str, Any
     helix or one that ends in a yard is not."""
     legs = by_leg(found)
 
-    def walk(t: Track, n: str, p: str, chain: dict[int, Track]) -> Any:
-        """The interlocking a chain reaches leaving track `t` at its end (n, p), or None; `chain` collects it."""
+    def walk(at: LegKey, chain: dict[int, Track]) -> Any:
+        """The interlocking a chain reaches leaving a track at its end `at`, or None; `chain` collects its tracks."""
         while True:
-            band = bands[t["band"]][1]
+            bi, n, p = at
+            band = bands[bi][1]
             d = band["nodes"][n]
             if d["kind"] not in JUNCTION:
                 return None
@@ -160,20 +161,19 @@ def running_tracks(bands: Bands, found: Sequence[Track], cp_of: Mapping[str, Any
             if number in cp_of:
                 return cp_of[number]
             out_leg = through_leg(band, n, p)
-            nxt = legs.get((t["band"], n, out_leg)) if out_leg else None
+            nxt = legs.get((bi, n, out_leg)) if out_leg else None
             if nxt is None or nxt["main"] or nxt["loop"] or id(nxt) in chain:
                 return None
             chain[id(nxt)] = nxt
-            a, b = nxt["legs"]
-            n, p = b if tuple(a) == (n, out_leg) else a
-            t = nxt
+            a, b = leg_keys(nxt)
+            at = b if a == (bi, n, out_leg) else a
 
     out: set[str] = set()
     for t in found:
         if t["main"] or t["loop"] or any(k != "sw" for k, _v in t["ends"]):
             continue
         chain = {id(t): t}
-        ends = [walk(t, n, p, chain) for (n, p) in t["legs"]]
+        ends = [walk(at, chain) for at in leg_keys(t)]
         if ends[0] and ends[1] and ends[0] != ends[1]:
             out |= {u["name"] for u in chain.values()}
     return out
