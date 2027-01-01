@@ -63,7 +63,7 @@ claude plugin install operations-pro@model-railroad-skills
 
 ## Car cards (separate plugin)
 
-`car-cards` turns phone photos of your cars and locomotives into printed car cards: it crops and reads each photo, puts them on a review page you check in a browser, and prints nine cards to a sheet. It runs a Python command and writes files in a card folder you choose, which is why it is a separate install. See [`plugins/car-cards/README.md`](plugins/car-cards/README.md).
+`car-cards` turns phone photos of your cars and locomotives into printed car cards: it crops and reads each photo, puts them on a review page you check in a browser, and prints nine cards to a sheet. It also prints waybills and train cards from a list you write. It runs a Python command and writes files in a card folder you choose, which is why it is a separate install. See [`plugins/car-cards/README.md`](plugins/car-cards/README.md).
 
 ```
 claude plugin install car-cards@model-railroad-skills

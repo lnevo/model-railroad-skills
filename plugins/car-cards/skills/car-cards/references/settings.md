@@ -49,6 +49,20 @@ A rule needs `type` and `label`; `classes` and `words` are optional and nothing 
 
 A locomotive's line is its `description`, or `<builder> · <model> · <length>'` when that is empty.
 
+## waybills
+
+Used by `cards waybills`. See `waybills.md`.
+
+| Key | Default | What it changes |
+|-----|---------|-----------------|
+| `form` | `"Form WB-1    Rev A"` | The small line at the foot of every waybill. |
+| `logo` | `""` | A PNG for the bills of a station that has no logo of its own, 0.52 in wide. Blank uses `railroad.logo` at 0.48 in, or `short_name` when there is none. |
+| `logos` | `{}` | A station's own logo, e.g. `{ "Hilltop Mine" = "logos/hilltop.png" }`. The key must equal the station in the list, letter for letter. |
+| `colors` | pink, red, orange, yellow, green, blue, purple, brown, black, white, lightblue, lightgrey | The colors a shipment may name for the bar under the title, as six hex digits. Yours are added to these, or replace one of the same name, e.g. `{ teal = "008080" }`. Names match in any case. |
+| `staging_in_out` | `false` | `true` is for a program that calls its off-layout track `STAGING`: on that track the spot always prints `IN` on an empty bill and `OUT` on a freight bill. Other tracks do not change. |
+
+A picture named in `logo` or `logos` that is not there stops the command when a bill needs it. A blank bill, which fills the last page, prints the railroad's logo and a `lightgrey` bar.
+
 ## review
 
 | Key | Default | What it changes |
