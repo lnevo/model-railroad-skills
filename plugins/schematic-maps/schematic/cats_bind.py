@@ -34,7 +34,7 @@ from .core import XOVER_ONE, SchematicError, check_default_xovers, other_names, 
 
 __all__ = [
     "DISCIPLINES", "SIG_PANTYPES", "IOSPEC_KEYS", "ROUTE_TAGS", "node_of", "check_io", "check_bindings",
-    "switch_bindings", "bind_blocks", "bind_routes", "number_order", "label_of", "check_xover_bindings",
+    "switch_bindings", "bind_blocks", "bind_routes", "label_of", "check_xover_bindings",
     "check_one_name_per_block"
 ]
 
@@ -194,11 +194,6 @@ def bind_routes(P, sw_bind):
         if not e or not e.get("routes"):
             continue
         P.route_io[at] = {edge: e["routes"].get(port, []) for edge, port in pt["ports"].items()}
-
-
-def number_order(label):
-    digits = "".join(ch for ch in label if ch.isdigit())
-    return (int(digits) if digits else 0, label)
 
 
 def label_of(bands, key):
