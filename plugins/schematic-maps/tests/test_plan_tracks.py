@@ -101,6 +101,26 @@ class Names(unittest.TestCase):
             plan_tracks.track_names([dict(ends=(("bumper", None), ("bumper", None)), trial=["Track e1"])])
 
 
+class FindTrack(unittest.TestCase):
+    """A hand list finds its track by the end switches, whichever way the track is drawn."""
+
+    def test_by_its_end_switches_and_place_among_parallel_tracks(self):
+        sw, bump = (lambda n: ("sw", n)), ("bumper", None)
+        found = [dict(name=name, ends=ends, plan_ends=plan_ends, trial=["Track e1"]) for name, ends, plan_ends in (
+            ("Two", (sw("17"), sw("11")), ("17B", "11C")), ("One", (sw("11"), sw("17")), ("11B", "17C")),
+            ("Spur", (bump, sw("11")), ("end", "11A")), ("Loop", (sw("7"), sw("7")), ("7B", "7C")))]
+        find = plan_tracks.find_track
+        self.assertEqual([find(found, ("11", "17"), 2)["name"], find(found, ("11", ""))["name"],
+                          find(found, ("7", "7"))["name"]], ["Two", "Spur", "Loop"])
+        for key, parallel, message in (
+                (("11", "17"), None, r"2 tracks run Switch 11 to Switch 17 \(One, Two\): give parallel"),
+                (("11", "17"), 3, "parallel 3 of Switch 11 to Switch 17, but 2 tracks run there"),
+                (("11", "19"), None, r"no track runs Switch 11 to Switch 19 \(tracks at those switches: One, Spur, Two"),
+                (("19", ""), None, r"no track runs Switch 19 spur \(tracks at those switches: none")):
+            with self.subTest(key=key, parallel=parallel), self.assertRaisesRegex(SchematicError, message):
+                find(found, key, parallel)
+
+
 class Order(unittest.TestCase):
     """Two masts of one number and direction are lettered in the plan order of the tracks they face."""
 
