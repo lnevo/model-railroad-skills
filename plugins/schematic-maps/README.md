@@ -79,6 +79,11 @@ Since 0.1.82 a script that builds JMRI and CATS panels finds three more pieces h
 - `schematic.cats_devices` makes the parts of a CATS bindings file that come from JMRI devices: a switch's routes from its turnout, the leg each switch and crossover half is closed and thrown on (`switch_legs`), a block's IOSPECs from its sensor, and the signal template for each JMRI `basic` mast type.
 - `jython/discover_sml.py` runs inside PanelPro. It discovers the Signal Mast Logic of the loaded tables and can store them and quit, for a run with nobody at the screen; its first lines list the settings. It commands no turnout or signal.
 
+Since 0.1.81 a script can write and check a JMRI tables file. No command uses this yet, and drawings and panels are unchanged.
+
+- `schematic.jmri_xml` has the form JMRI 5.16 stores: the file's first lines and root, the sections with their class names, the order of the beans (`jmri_sort`) and the indent (`finish`). It writes blocks, layout blocks and masts (`block_beans`, `mast_bean`), any other bean (`bean`), and a LogixNG that sets sensors and turnouts when the file is loaded (`start_logixng`). `check_names` stops on a name given twice, and `unbound` lists the names a panel uses that no bean has. Names, comments, lengths and colours are arguments.
+- `schematic.jmri_sml` keeps Signal Mast Logic apart from the tables. It takes the logic JMRI's discovery wrote out of a Store (`discovered_from_store`), puts it into tables built again (`merge_discovered`), and names the masts that lack it (`missing_logic`).
+
 Since 0.1.80 `schematic propose` proposes the main line and the interlockings from the plan, for the owner to correct. `--train-cm` is the longest train, in centimetres of the plan.
 
 - `main_route` is the track the plan marks as main (its `--main-section`, or `main` in a `name` edit), in running order. Where the plan marks none, or marks too much, `--ends WEST EAST` names the main line's two ends, each a switch or a track end, and the route is the shortest way a train can run between them. Each switch it takes by the diverging leg counts as a train's length more, so the route stays on the main past a siding that is a little shorter. A plan that marks a siding as main gets it listed after the line it leaves; a line that touches no other is listed from the left of the plan, so check that it runs west to east.
