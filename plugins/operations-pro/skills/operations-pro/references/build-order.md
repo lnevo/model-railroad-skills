@@ -114,7 +114,7 @@ Used by every path, including Set Car and the router.
 | E1 | Track is at the location | Set Car, Track |
 | E2 | Location takes the type | Edit Location, Car types |
 | E3 | Track takes the type | Track, Car types |
-| E4 | Track road list | Track Roads |
+| E4 | Track road list; from JMRI 5.18 an entry can be a road for one load type, `CSX & Empty` | Track Roads, Use road and load type |
 | E5 | Car length is a number | Edit Car, Length |
 | E6 | This track's Destinations filter admits the car's final destination. No final destination passes | Track Destinations |
 | E7 | Track takes only cars with a final destination. Interchange and staging only; caboose and FRED exempt | Track, Routed |

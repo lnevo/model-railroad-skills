@@ -1,6 +1,6 @@
 ---
 name: operations-pro
-description: Sets up, checks, changes and runs a JMRI OperationsPro railroad with the operations-pro tools, and explains what the train builder did and why. Covers default and custom loads, schedules, staging, interchanges and routing, move counts and traffic balance, locomotives, cabooses, kernels and passenger cars, sessions, train schedules and automations, and the six Operations XML files. Use when someone asks why a car will not move or sits on hold, why a build failed, how to set up loads, schedules, staging, interchanges or routes, how to add or change locations, tracks, trains or cars safely, how to build, move, terminate or reset trains, or how to back up, restore, import or move Operations data. Rules come from the JMRI 5.16 source. Not for Layout Editor panels, signals or Dispatcher.
+description: Sets up, checks, changes and runs a JMRI OperationsPro railroad with the operations-pro tools, and explains what the train builder did and why. Covers default and custom loads, schedules, staging, interchanges and routing, move counts and traffic balance, locomotives, cabooses, kernels and passenger cars, sessions, train schedules and automations, and the six Operations XML files. Use when someone asks why a car will not move or sits on hold, why a build failed, how to set up loads, schedules, staging, interchanges or routes, how to add or change locations, tracks, trains or cars safely, how to build, move, terminate or reset trains, or how to back up, restore, import or move Operations data. Rules come from the JMRI 5.16 source, with the 5.18 changes. Not for Layout Editor panels, signals or Dispatcher.
 ---
 
 # OperationsPro
@@ -92,4 +92,4 @@ Reading `ops_why_not`: `first_failure` is set only when the car cannot move. Whe
 
 **Also outside what this skill checked:** RFID and reporters, train icons on panels, locale and scale settings, migration from other programs, and version-specific bugs. Give the confirmed facts in `sessions.md` and `data-and-files.md` where they touch these, and say the rest is outside what this skill checked.
 
-Checked against JMRI 5.16 source, tag v5.16, or tested in JMRI 5.16, except where this file says a point was not checked.
+Checked against JMRI 5.16 source, tag v5.16, or tested in JMRI 5.16, except where this file says a point was not checked. The 5.18 changes that alter an answer were checked at tag v5.18: a full track has room in any mode if the building train pulls enough cars from it at or before that stop, a track's road list can name one load type (`CSX & Empty`), and a car with no colour prints as Black.

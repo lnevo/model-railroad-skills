@@ -23,7 +23,7 @@ from ops_store import FILES, Refused, plans_root, quick
 
 SEARCH = ("/Applications/JMRI", "/opt/JMRI", "/usr/local/JMRI", "~/JMRI", r"C:\Program Files\JMRI", r"C:\JMRI")
 WORKER = Path(__file__).with_name("jmri_worker.py")
-TESTED = "5.16"
+TESTED = ("5.16", "5.18")
 TIMEOUT = 300
 REPORT_FOLDERS = ("buildstatus", "manifests", "switchLists")
 LOG_ERRORS = 40  # lines kept; a refused build order logs one for each train
@@ -102,8 +102,8 @@ def _refused_before_build(name: str, row: dict, log_errors: list[str]) -> str:
 
 # What JMRI logs as an error but is not one. Car.getScheduleItem logs this line (Car:259-262) for a car still holding
 # its schedule line when the builder looks at a spur with no schedule, which is every normal overflow to an alternate.
-EXPECTED_LOG = {"Schedule missing for car": "JMRI writes this when a car overflows to an alternate track with no "
-                                            "schedule. The move is correct."}
+EXPECTED_LOG = {"missing for car (": "JMRI writes this when a car overflows to an alternate track with no "
+                                      "schedule. The move is correct."}
 
 
 def split_log(lines: list[str]) -> tuple[list[str], list[dict]]:
@@ -205,7 +205,7 @@ def _outcome(result: dict) -> dict:
 
 def _version_note(result: dict) -> list[str]:
     version = result.get("version", "")
-    return [] if version.startswith(TESTED) else [f"Rules were checked on JMRI {TESTED}; this is {version}."]
+    return [] if version.startswith(TESTED) else [f"Rules were checked on JMRI {' and '.join(TESTED)}; this is {version}."]
 
 
 def _variants(results: list[dict]) -> dict[str, list[dict]]:

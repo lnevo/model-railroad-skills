@@ -440,7 +440,7 @@ class RealJmriExtras(Extras):
         row = ops_jmri.run_worker(self.ops, {"build": True})["builds"]["BV1"]
         self.assertTrue(row["built"], row["message"])
         report = row["report_text"]
-        self.assertIn("Locomotive change at (Brackwater), departs with 1 loco(s), model (GP9)", report)
+        self.assertRegex(report, r"Locomotive change at \(Brackwater\)( route location \S+)?, departs with 1 loco\(s\), model \(GP9\)")
         self.assertIn("Loco (BV 101) assigned to train, departs (West Staging)", report)
         self.assertIn("Loco (BV 103) assigned to train, departs (Brackwater)", report)
 
@@ -452,7 +452,7 @@ class RealJmriExtras(Extras):
         self.run_actions(*YARD_TRAIN, leg(train="YT", leg=2, locos="change", start="Tolvern", engines=0))
         row, report = self.build("YT")
         self.assertTrue(row["built"], row["message"])
-        self.assertIn("Locomotive change at (Tolvern), departs with 0 loco(s)", report)
+        self.assertRegex(report, r"Locomotive change at \(Tolvern\)( route location \S+)?, departs with 0 loco\(s\)")
         self.assertRegex(report, r"Loco \(BV 103\) assigned to train, departs \(Brackwater\) destination (?:\d- )?\(Tolvern")
         self.assertNotIn("Loco (VX 201) assigned", report)
 

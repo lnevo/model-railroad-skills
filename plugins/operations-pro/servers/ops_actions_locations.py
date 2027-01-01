@@ -189,7 +189,7 @@ def update_track(ed: Editor, track: str, location: str | None = None, length: in
                  hold_custom: bool | None = None, alternate: str | None = "", load_options: list[str] | None = None,
                  pool: dict | None = None, ignore_used_percent: int | None = None, priority: str | None = None,
                  blocking_order: int | None = None, comment: str | None = None) -> str:
-    """Change one track. List settings take {option, names}. Destinations with option Exclude take the names to exclude.
+    """Change one track. List settings take {option, names}. In roads, "CSX & Empty" or "CSX & Load" means that road's empty or loaded cars only; JMRI 5.18 or later reads it, and earlier versions match no car to it. Destinations with option Exclude take the names to exclude.
     comment is the track's own comment, shown in JMRI's Edit Track window."""
     element = ed.track(track, location)
     kind = element.get("trackType")

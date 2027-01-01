@@ -532,4 +532,17 @@ SETUP = {
     "TryNormalStaging": "Try Normal Mode if Build Failure from Staging",
 }
 
+# Messages JMRI 5.18 reworded, checked at tags v5.18 and v5.19.3. The arguments keep their 5.16 numbers and the added
+# ones come after, so the reader finds each field in one place whichever version wrote the report.
+REWORDED = {
+    "buildCarAssignedDest": "Car ({0}) assigned to train, destination ({1}, {2}) route id {3}",
+    "buildCarLoadChangedWait": "Car ({0}) type ({1}) wait expired, old load ({2}) new load ({3}) final destination ({4}, {5})",
+    "buildCarOnAlternateTrack": "Car ({0}) departing alternate {1} ({2}, {3}) destination ({4}, {5})",
+    "buildCloneDeliveryTiming": "Rolling stock ({0}) expected to be delivered at {1} to {2} ({3}, {4}) by train ({5}) route id {10}. This train ({6}) arrives at {7}, dwell time {8} minutes, okay to pull rolling stock ({9})",
+    "buildDeliveryTiming": "Rolling stock ({0}) expected to be delivered at {1} to {2} ({3}, {4}) by train ({5}) route id {10}. This train ({6}) arrives at {7}, dwell time {8} minutes, the earliest pick up time is {9}",
+    "buildRedirectYardToSpur": "Move car ({0}) from {1} ({2}, {3}) to {4} ({5}, {6})",
+    "buildStagingTrackRoad": "Staging track ({0}, {1}) does not accept road ({2}) load type({3})",
+    "buildTrainEngineChange": "Locomotive change at ({0}) route location {4}, departs with {1} loco(s), model ({2}) road ({3})",
+}
+
 TEMPLATES = {**SETUP, **STATUS, **ROUTER, **TRAINS}

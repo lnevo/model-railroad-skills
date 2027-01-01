@@ -70,7 +70,8 @@ def run_session_chain(source: Path, work: Path, sessions: int = SESSIONS_PER_CHA
         manifests = {}
         if (keep / "manifests").is_dir():
             for path in (keep / "manifests").glob("train (*).txt"):
-                manifests[path.stem[7:-1]] = path.read_text(encoding="utf-8", errors="replace")
+                text = path.read_text(encoding="utf-8", errors="replace")
+                manifests[path.stem[7:-1]] = text.replace("' Black ", "' ")  # JMRI 5.18 prints Black for no colour
         for name in ops_store.FILES:
             if (keep / name).is_file():
                 shutil.copy2(keep / name, current / name)
@@ -1303,7 +1304,8 @@ class WholeRailroad(unittest.TestCase):
         keep.mkdir()
         result = ops_jmri.run_worker(SHOWCASE, {"save": True}, keep)
         self.assertEqual(result["log_errors"], [])
-        self.assertEqual(_signature(ops_data.load(keep)), _signature(ops_data.load(SHOWCASE)))
+        saved = _signature(ops_data.load(keep)).replace(", 'lineAdjustment': '0'", "")  # new in JMRI 5.18, its default
+        self.assertEqual(saved, _signature(ops_data.load(SHOWCASE)))
 
     @NEEDS_JMRI
     def test_clean_build(self):

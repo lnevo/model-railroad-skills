@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import xml.etree.ElementTree as ET
 
-from ops_data import TYPE_AND_LOAD
+from ops_data import LOAD_TYPES, TYPE_AND_LOAD
 from ops_store import Refused
 from ops_actions import Editor, TRAIN_ROAD_ATTRS, action, _indent, _names, _text
 
@@ -183,6 +183,8 @@ def rename_road(ed: Editor, old: str, new: str) -> str:
         raise Refused(f"Engines still carry road {old}: {', '.join(engines[:8])}. Rename those in JMRI")
     count = _rename_values(ed.car_root, {"road": ("name",)}, old, new)
     count += _rename_values(ed.loc_root, {"carRoad": ("name",), "item": ("road",)}, old, new)
+    for kind in LOAD_TYPES:  # a track can take a road for one load type (Location.replaceRoad, JMRI 5.18)
+        count += _rename_values(ed.loc_root, {"carRoad": ("name",)}, f"{old}{TYPE_AND_LOAD}{kind}", f"{new}{TYPE_AND_LOAD}{kind}")
     count += _rename_values(ed.train_root, {"carRoad": ("name",), "locoRoad": ("name",),
                                             "train": TRAIN_ROAD_ATTRS}, old, new)
     return f"Renamed road {old} to {new}: {count} places."

@@ -984,8 +984,11 @@ class RealJmri(Case):
                          {x.name: x.load_type for x in theirs.loads["Hopper"]})
         mine, jmri = _engine_xml(self.ops), _engine_xml(keep)
         for engine in ("BV201", "BV202", "BVR301"):
-            self.assertEqual(next(e.attrib for e in mine.iter("engine") if e.get("id") == engine),
-                             next(e.attrib for e in jmri.iter("engine") if e.get("id") == engine), engine)
+            written, saved = (next(dict(e.attrib) for e in root.iter("engine") if e.get("id") == engine)
+                              for root in (mine, jmri))
+            written.setdefault("color", saved.get("color", ""))  # JMRI 5.18 saves Black for an engine with no colour
+            saved.setdefault("color", "")
+            self.assertEqual(written, saved, engine)
         types = lambda root: sorted(  # noqa: E731
             (t.get("id"), x.get("name")) for t in root.iter("track") for x in t.findall("types/locoType"))
         self.assertEqual(types(ET.parse(self.ops / "OperationsLocationRoster.xml").getroot()),
@@ -1063,7 +1066,7 @@ class RealJmri(Case):
     def test_build_check_sees_a_broken_train(self):
         result = self.plan({"action": "update_stop", "route": "Main East", "stop": 1, "pickups": False})
         check = ops_jmri.build_check(result["plan_id"], 2)
-        self.assertEqual(check["jmri"][:4], "5.16")
+        self.assertIn(check["jmri"][:4], ops_jmri.TESTED)
         self.assertTrue(check["changed"] or check["possibly_changed"] or check["now_fail"])
 
     def test_build_check_finds_no_change_from_an_unused_type(self):
