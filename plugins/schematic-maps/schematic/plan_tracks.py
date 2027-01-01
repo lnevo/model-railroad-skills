@@ -20,7 +20,7 @@ Band = dict[str, Any]                           # a solved band: nodes, strands,
 Bands = Sequence[tuple[str, Band, dict]]        # (title, band, options) of every band, as sheet.build gives them
 Levels = Mapping[str, int]                      # {band title: level}
 Joined = Mapping[tuple[int, str], tuple[int, str]]      # le.partners: connector (band, node) -> (band, node)
-End = tuple[str, str | None]                    # end_ref: ("sw", number), ("helix", tag) or ("bumper", None)
+End = tuple[str, str | None]                    # end_ref: ("sw", number), ("helix", tag), ("open", None) ...
 Leg = tuple[str, str]                           # a switch leg on a band: (node, port)
 LegKey = tuple[int, str, str]                   # a switch leg on the sheet: (band, node, port)
 TrackKey = tuple[int, str]                      # a track's band and first strand (entry_key)
@@ -120,8 +120,8 @@ def beyond_connector(bands: Bands, joined: Joined, bi: int, node: str) -> tuple[
 
 
 def end_ref(bands: Bands, joined: Joined, bi: int, node: str, helix_tag: Mapping[int, str], levels: Levels) -> End:
-    """What a track ends at: ("sw", number), ("helix", its level's tag in `helix_tag`) or ("bumper", None). A
-    connector to another band is followed to the switch beyond it."""
+    """What a track ends at: ("sw", number), ("helix", its level's tag in `helix_tag`), ("open", None) where
+    it runs off the drawing, or ("bumper", None). A connector to another band is followed to the switch beyond it."""
     d = bands[bi][1]["nodes"][node]
     if d["kind"] in JUNCTION:
         return ("sw", switch_number(d.get("label") or node))
@@ -133,7 +133,7 @@ def end_ref(bands: Bands, joined: Joined, bi: int, node: str, helix_tag: Mapping
         return ("helix", helix_tag[level])
     if (far := beyond_connector(bands, joined, bi, node)) is not None:
         return end_ref(bands, joined, far[0], far[1][0], helix_tag, levels)
-    return ("bumper", None)
+    return ("open" if d.get("sub") == "open" else "bumper", None)
 
 
 def end_label(bands: Bands, joined: Joined, bi: int, node: str) -> str:

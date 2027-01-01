@@ -1,8 +1,8 @@
 """The routes a train can take from a switch leg on a solved sheet: where they end and which points they meet facing.
 
-route_ends() walks every route from a switch leg to the next mast or the end of track, reaches_signal() says whether
-one of them reaches another signal, and facing_on_route() lists the switches whose points a route meets facing inside
-one interlocking.
+route_ends() walks every route from a switch leg to the next mast or the end of track, facing_on_route() lists the
+switches whose points a route meets facing inside one interlocking, and approach_unsignalled() walks the main back from
+a mast to the signals before it.
 """
 from __future__ import annotations
 
@@ -16,15 +16,6 @@ Posts = Mapping[int, set[Leg]]      # {band: {(node, leg)}} of the masts
 # Where a train leaves a switch by, entering it at a leg: a plain switch's points (A) choose B or C, and B or C trail
 # to A; a double crossover joins A to B and C, and D to C and B (through tracks A-B and D-C, and both diagonals).
 EXITS = {"switch": {"A": "BC", "B": "A", "C": "A"}, "dx": {"A": "BC", "B": "AD", "C": "DA", "D": "CB"}}
-
-
-def reaches_signal(bands: Bands, start: LegKey, posts: Posts, joined: Joined) -> bool:
-    """True when some route of a train entering a switch at `start` reaches another signal: a switch leg in `posts`
-    that it enters by, other than the one it starts at, or an end where the track runs on, a helix end (its signals
-    are the other level's) or an open end (off the drawing). A connector that `joined` pairs is followed to the other
-    band, and is a bumper when it is not paired. Every route is walked through switches and turnbacks to the next mast
-    or the end of track."""
-    return route_ends(bands, start, posts, joined)[0]
 
 
 def _far_end(bands: Bands, joined: Joined, b: int, n: str, x: str) -> LegKey:
@@ -47,10 +38,11 @@ def _far_end(bands: Bands, joined: Joined, b: int, n: str, x: str) -> LegKey:
             return b, m, q
 
 
-def route_ends(bands: Bands, start: LegKey, posts: Posts, joined: Joined) -> tuple[bool, set[tuple[int, str]]]:
-    """(reaches a signal, {(band, buffer stop node)} reached before any mast) over every route of a train entering a
-    switch at `start`, walked as reaches_signal says: a route that reaches a signal stops there, the others run on."""
-    todo, seen, signal = [start], {start}, False
+def route_ends(bands: Bands, start: LegKey, posts: Posts, joined: Joined) -> set[tuple[int, str]]:
+    """{(band, buffer stop node)} a train entering a switch at `start` reaches before any other mast: every route is
+    walked through switches, turnbacks and the connectors `joined` pairs, to a switch leg in `posts` that it enters by
+    or the end of track."""
+    todo, seen = [start], {start}
     bumpers: set[tuple[int, str]] = set()
     while todo:
         b, n, p = todo.pop()
@@ -64,16 +56,46 @@ def route_ends(bands: Bands, start: LegKey, posts: Posts, joined: Joined) -> tup
             fb, m, q = here
             end = bands[fb][1]["nodes"][m]
             if end["kind"] not in EXITS:
-                if end.get("sub") in ("helix", "open"):
-                    signal = True
-                elif end.get("sub") == "bumper":
+                if end.get("sub") == "bumper":
                     bumpers.add((fb, m))
-            elif here != start and (m, q) in posts.get(fb, ()):
-                signal = True
-            elif here not in seen:
+            elif here not in seen and (m, q) not in posts.get(fb, ()):
                 seen.add(here)
                 todo.append(here)
-    return signal, bumpers
+    return bumpers
+
+
+def approach_unsignalled(bands: Bands, start: LegKey, posts: Posts, ahead: Posts, joined: Joined) -> bool:
+    """True when a train can come along the main to the mast at switch leg `start` with no signal before it: from off
+    the drawing, or round again from that mast. The main is walked back from the mast, through switches, turnbacks,
+    connectors and the helix ends `joined` pairs, to the mast before it: a switch leg in `posts`, or an intermediate
+    that heads for a leg in `ahead`. A way on which the main starts, at a buffer stop or at a switch with no other main
+    track, is one that leaves a yard or station, and needs none. A band that `posts` lacks is not judged."""
+    todo, seen = [start], {start}
+    while todo:
+        b, n, x = todo.pop()
+        if (n, x) in ahead.get(b, ()):
+            continue
+        b, n, p = _far_end(bands, joined, b, n, x)
+        while bands[b][1]["nodes"][n].get("sub") == "helix" and (b, n) in joined:
+            b, n = joined[(b, n)]
+            b, n, p = _far_end(bands, joined, b, n, next(iter(strands_at(bands[b][1]["nodes"][n]))))
+        if b not in posts:
+            continue
+        d, strands = bands[b][1]["nodes"][n], bands[b][1]["strands"]
+        if d["kind"] not in EXITS:
+            if d.get("sub") != "bumper":
+                return True
+            continue
+        for y in EXITS[d["kind"]][p]:
+            here = (b, n, y)
+            if y not in strands_at(d) or not strands[strands_at(d)[y]]["main"]:
+                continue
+            if here == start:
+                return True
+            if here not in seen and (n, y) not in posts[b]:
+                seen.add(here)
+                todo.append(here)
+    return False
 
 
 def facing_on_route(band: Band, node: str, leg: str, cp_of: Mapping[str, str], long_cm: float) -> list[str]:

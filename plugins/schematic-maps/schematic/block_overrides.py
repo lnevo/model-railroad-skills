@@ -1,5 +1,5 @@
-"""The owner's exceptions to the block rules, as plain input, and the tracks and crossover halves of the drawing they
-name.
+"""The owner's exceptions to the block and mast rules, as plain input, and the tracks and crossover halves of the
+drawing they name.
 
 An Overrides holds the rows of one hand list and the list's name, for messages. A row names a track by its end
 switches, lower number first (plan_tracks.track_key), so it follows its track into a new export of the plan:
@@ -11,9 +11,11 @@ switches, lower number first (plan_tracks.track_key), so it follows its track in
   `label` is the half's switch label; where both halves carry one label, `toward` is the switch the half's leg A track
   runs to.
 - Split: a track folded at one turnback is two blocks parted there.
+- MastRow, in one of three lists: `running`, the track counts as running track (mast_rule); `no_home`, no home mast
+  stands where the track meets its switch `end`; `exit_dwarfs`, a dwarf lets a train out of the spur at its switch.
 
-split_edges() and resolve() find what the rows name among the tracks of the levels drawn; a row of another level is
-passed by. SchematicError gives the list, the line and the level of every row that does not fit.
+split_edges(), mast_exceptions() and resolve() find what the rows name among the tracks of the levels drawn; a row of
+another level is passed by. SchematicError gives the list, the line and the level of every row that does not fit.
 """
 from __future__ import annotations
 
@@ -54,12 +56,29 @@ class Split(NamedTuple):
     parallel: int | None = None
 
 
+class MastRow(NamedTuple):
+    line: int
+    level: int
+    switches: tuple[str, str]
+    parallel: int | None = None
+    end: str = ""
+
 
 class Overrides(NamedTuple):
     where: str = "the block overrides"
     tracks: Sequence[TrackGift] = ()
     halves: Sequence[HalfGift] = ()
     splits: Sequence[Split] = ()
+    running: Sequence[MastRow] = ()
+    no_home: Sequence[MastRow] = ()
+    exit_dwarfs: Sequence[MastRow] = ()
+
+
+class MastExceptions(NamedTuple):
+    """The mast rows by track name; `no_home` has each with the switch its mast would stand at."""
+    running: frozenset[str] = frozenset()
+    no_home: frozenset[tuple[str, str]] = frozenset()
+    exit_dwarfs: frozenset[str] = frozenset()
 
 
 @dataclass
@@ -88,6 +107,30 @@ def split_edges(found: Sequence[Track], levels: Levels, overrides: Overrides) ->
 
     _each(overrides.splits, take, levels, overrides.where)
     return out
+
+
+def mast_exceptions(found: Sequence[Track], levels: Levels, overrides: Overrides) -> MastExceptions:
+    """The mast rows of `overrides` by the tracks of `found` (named) they mean."""
+    running: set[str] = set()
+    no_home: set[tuple[str, str]] = set()
+    exit_dwarfs: set[str] = set()
+
+    def left_out(r: MastRow) -> None:
+        t = _track_of(r, found)
+        if not r.end or r.end not in r.switches:
+            raise SchematicError(f"end {r.end or 'blank'} is neither end switch of {t['name']}")
+        no_home.add((t["name"], r.end))
+
+    def dwarf(r: MastRow) -> None:
+        t = _track_of(r, found)
+        if r.switches[1]:
+            raise SchematicError(f"{t['name']} is no spur: an exit dwarf lets a train out of one")
+        exit_dwarfs.add(t["name"])
+
+    _each(overrides.running, lambda r: running.add(_track_of(r, found)["name"]), levels, overrides.where)
+    _each(overrides.no_home, left_out, levels, overrides.where)
+    _each(overrides.exit_dwarfs, dwarf, levels, overrides.where)
+    return MastExceptions(frozenset(running), frozenset(no_home), frozenset(exit_dwarfs))
 
 
 def resolve(bands: Bands, found: Sequence[Track], levels: Levels, overrides: Overrides) -> Resolved:
@@ -132,7 +175,7 @@ def _each(rows, take, levels: Levels, where: str) -> None:
         raise SchematicError(f"{where}: " + "; ".join(bad))
 
 
-def _track_of(r: TrackGift | Split, found: Sequence[Track]) -> Track:
+def _track_of(r: TrackGift | Split | MastRow, found: Sequence[Track]) -> Track:
     return find_track([t for t in found if t["level"] == r.level], r.switches, r.parallel)
 
 

@@ -79,6 +79,14 @@ class ExampleTracks(unittest.TestCase):
             self.tracks({1: "H1"})
 
 
+class Ends(unittest.TestCase):
+    def test_a_track_that_runs_off_the_drawing_does_not_end_at_a_bumper(self):
+        for sub, want in (("open", ("open", None)), ("bumper", ("bumper", None)), ("link", ("bumper", None))):
+            with self.subTest(sub=sub):
+                band = dict(nodes={"E": dict(kind="end", sub=sub)}, strands={})
+                self.assertEqual(plan_tracks.end_ref([("Yard", band, {})], {}, 0, "E", {}, {}), want)
+
+
 class Names(unittest.TestCase):
     def test_names_by_the_end_switches(self):
         sw, bump = (lambda n: ("sw", n)), ("bumper", None)

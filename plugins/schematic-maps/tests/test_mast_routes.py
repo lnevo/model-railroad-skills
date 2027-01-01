@@ -32,6 +32,16 @@ def turned_back(band, cm):
     return band
 
 
+def joined_band(b):
+    """(the bands, the joined connectors): `b`'s end Z goes on to L on the upper band, then (A) switch 5 (B) and V."""
+    other = dict(nodes={"L": dict(kind="end", sub="link", ins={}, outs={"E": "f0"}),
+                        "S5": dict(kind="switch", label="5", ins={"A": "f0"}, outs={"B": "f1"}),
+                        "V": dict(kind="end", sub="bumper", ins={"E": "f1"}, outs={})},
+                 strands={"f0": dict(src=("L", "E"), dst=("S5", "A"), cm=50.0),
+                          "f1": dict(src=("S5", "B"), dst=("V", "E"), cm=50.0)})
+    return [("Main level", b, {}), ("Upper level", other, {})], {(0, "Z"): (1, "L"), (1, "L"): (0, "Z")}
+
+
 class FacingOnRoute(unittest.TestCase):
     """The facing points a home mast's routes meet inside its interlocking."""
 
@@ -50,47 +60,82 @@ class FacingOnRoute(unittest.TestCase):
         self.assertEqual(mast_routes.facing_on_route(b, "S3", "B", {"3": "East"}, LONG), ["3"])
 
 
-class ReachesSignal(unittest.TestCase):
-    """Whether a route a mast governs reaches another signal."""
+class RouteEnds(unittest.TestCase):
+    """The buffer stops a train that enters switch 1 or 3 reaches before any other mast."""
 
     @staticmethod
-    def reaches(b, node, leg, *posts):
-        return mast_routes.reaches_signal([("Main level", b, {})], (0, node, leg), {0: {(node, leg), *posts}}, {})
+    def ends(b, node, leg, *posts):
+        got = mast_routes.route_ends([("Main level", b, {})], (0, node, leg), {0: {(node, leg), *posts}}, {})
+        return {n for _band, n in got}
 
-    def test_bumpers_reach_no_signal(self):
-        bands = [("Main level", made_band(), {})]
-        self.assertEqual(mast_routes.route_ends(bands, (0, "S1", "A"), {0: {("S1", "A")}}, {}),
-                         (False, {(0, "W"), (0, "Y"), (0, "Z")}))
+    def test_every_route_runs_to_its_buffer_stop(self):
+        self.assertEqual(self.ends(made_band(), "S1", "A"), {"W", "Y", "Z"})
 
-    def test_a_mast_facing_the_train_is_a_signal(self):
+    def test_a_route_stops_at_a_mast_that_faces_the_train(self):
         b = made_band()
-        self.assertFalse(self.reaches(b, "S1", "A", ("S3", "B")))   # it faces a train coming back from 3's B leg
-        self.assertTrue(self.reaches(b, "S3", "B", ("S1", "B")))
-
-    def test_ends_that_run_on_reach_a_signal_and_others_do_not(self):
-        b = made_band()
-        for sub, want in (("helix", True), ("open", True), ("bumper", False), ("link", False)):
-            with self.subTest(end=sub):
-                b["nodes"]["Z"]["sub"] = sub
-                self.assertEqual(self.reaches(b, "S1", "A"), want)
+        self.assertEqual(self.ends(b, "S1", "A", ("S3", "B")), {"W", "Y", "Z"})     # faces a train coming back
+        self.assertEqual(self.ends(b, "S1", "A", ("S3", "A")), {"W"})
+        b["nodes"]["W"]["sub"] = "open"
+        self.assertEqual(self.ends(b, "S1", "A", ("S3", "A")), set())
 
     def test_a_joined_connector_is_followed_to_the_other_band(self):
         b = made_band()
         b["nodes"]["Z"]["sub"] = "link"
-        other = dict(nodes={"L": dict(kind="end", sub="link", ins={}, outs={"E": "f0"}),
-                            "S5": dict(kind="switch", label="5", ins={"A": "f0"}, outs={})},
-                     strands={"f0": dict(src=("L", "E"), dst=("S5", "A"), cm=50.0)})
-        bands, joined = [("Main level", b, {}), ("Upper level", other, {})], {(0, "Z"): (1, "L"), (1, "L"): (0, "Z")}
-        for upper, want in (({("S5", "A")}, True), (set(), False)):
-            self.assertEqual(
-                mast_routes.reaches_signal(bands, (0, "S1", "A"), {0: {("S1", "A")}, 1: upper}, joined), want)
+        bands, joined = joined_band(b)
+        for upper, want in ((set(), {(0, "W"), (0, "Y"), (1, "V")}), ({("S5", "A")}, {(0, "W"), (0, "Y")})):
+            self.assertEqual(mast_routes.route_ends(bands, (0, "S1", "A"), {0: {("S1", "A")}, 1: upper}, joined), want)
 
     def test_a_turnback_is_followed(self):
         b = turned_back(made_band(), 100.0)
-        self.assertTrue(self.reaches(b, "S1", "A", ("S3", "C")))
+        self.assertEqual(self.ends(b, "S1", "A", ("S3", "A")), {"X"})
         b["nodes"]["T"]["outs"] = {}
         with self.assertRaisesRegex(SchematicError, "turnback T on Main level has 1 tracks, not two"):
-            self.reaches(b, "S1", "A")
+            self.ends(b, "S1", "A")
+
+
+class Approach(unittest.TestCase):
+    """Whether a train can come along the main to the mast at switch 1's leg B, past switch 3, with no signal first."""
+
+    def unsignalled(self, b, main, posts=(), ahead=(), start=("S1", "B"), bands=None, joined=None):
+        for sid, s in b["strands"].items():
+            s["main"] = sid in main
+        bands = bands or [("Main level", b, {})]
+        posts = {bi: {start, *posts} for bi in range(len(bands))}
+        return mast_routes.approach_unsignalled(bands, (0, *start), posts, {0: set(ahead)}, joined or {})
+
+    def test_a_main_from_off_the_drawing_needs_a_signal_before_the_mast(self):
+        b, main = made_band(), ("e0", "e1", "e3")
+        b["nodes"]["Y"]["sub"] = "open"
+        self.assertTrue(self.unsignalled(b, main))
+        self.assertFalse(self.unsignalled(b, main, posts=[("S3", "B")]))
+        self.assertFalse(self.unsignalled(b, main, ahead=[("S1", "B")]))        # an intermediate on the way
+        self.assertTrue(self.unsignalled(b, main, posts=[("S3", "C"), ("S3", "A")]))
+
+    def test_leaving_a_yard_or_station_needs_none(self):
+        b = made_band()
+        self.assertFalse(self.unsignalled(b, ("e0", "e1", "e3")))               # the main starts at a buffer stop
+        b["nodes"]["Y"]["sub"] = b["nodes"]["Z"]["sub"] = "open"
+        self.assertFalse(self.unsignalled(b, ("e0", "e1")))                     # and here at switch 3
+
+    def test_a_main_that_comes_round_to_the_same_mast_has_no_signal_before_it(self):
+        b = turned_back(made_band(), 100.0)
+        self.assertFalse(self.unsignalled(b, ("e0", "e1", "e2", "e4"), start=("S3", "C")))
+        b["strands"]["e0"] = dict(src=("S3", "B"), dst=("S1", "A"), cm=200.0)
+        b["nodes"]["S3"]["ins"]["B"] = "e0"
+        self.assertTrue(self.unsignalled(b, ("e0", "e1"), start=("S1", "A")))
+
+    def test_a_paired_helix_is_followed_to_its_level(self):
+        b = made_band()
+        b["nodes"]["Z"]["sub"] = "helix"
+        bands, joined = joined_band(b)
+        bands[1][1]["nodes"]["L"]["sub"] = "helix"
+        bands[1][1]["strands"]["f0"]["main"] = bands[1][1]["strands"]["f1"]["main"] = True
+        main = ("e1", "e4")
+        self.assertTrue(self.unsignalled(b, main))                              # not paired: off the drawing
+        self.assertFalse(self.unsignalled(b, main, bands=bands, joined=joined))
+        bands[1][1]["nodes"]["V"]["sub"] = "open"
+        self.assertTrue(self.unsignalled(b, main, bands=bands, joined=joined))
+        self.assertFalse(self.unsignalled(b, main, posts=[("S5", "B")], bands=bands, joined=joined))
 
 
 if __name__ == "__main__":
