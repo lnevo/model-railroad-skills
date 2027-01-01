@@ -159,7 +159,7 @@ def run(argv=None):
     p.add_argument("inputs", nargs="+", metavar="GRAPH.json:NAME")
     p.add_argument("--band", action="append", help="draw only bands whose title starts with this (repeat; default all)")
     p.add_argument("--discipline", default="CTC", choices=cats.DISCIPLINES, help="the blocks' CATS discipline (default CTC)")
-    p.add_argument("--bindings", help="JSON: switch routes, block sensors and names, masts (see the README)")
+    p.add_argument("--bindings", help="JSON: switch routes, block sensors and names, masts (see docs/reference.md)")
     p.add_argument("--templates-from", help="a CATS panel whose SIGNALTEMPLATE and JMRINAME elements are copied in "
                         "(default: the plugin's own templates)")
     p.add_argument("--cells-per-unit", type=int,
