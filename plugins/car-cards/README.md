@@ -88,7 +88,7 @@ The columns of the two lists are in [`skills/car-cards/references/waybills.md`](
 
 ## Settings
 
-`cards.toml` in your card folder: railroad name, logo, form number, sheet preset and measurements, your reporting marks and how they print (`NW` → `N&W`), OCR misreads to fix, car types, description rules, the waybills' form number, logos and colors, the blur threshold, and words that must never print. Every key has a default. See [`skills/car-cards/references/settings.md`](skills/car-cards/references/settings.md).
+`cards.toml` in your card folder: railroad name, logo, form number, field icons, sheet preset and measurements, your reporting marks and how they print (`NW` → `N&W`), OCR misreads to fix, car types, description rules, the waybills' form number, logos and colors, the blur threshold, and words that must never print. Every key has a default. See [`skills/car-cards/references/settings.md`](skills/car-cards/references/settings.md).
 
 ## Tests
 

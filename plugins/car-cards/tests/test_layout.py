@@ -316,6 +316,34 @@ class Cards(CardFolder):
         self.assertEqual(layout.card_for_loco({}, self.paths, self.cfg).description, "—")
 
 
+class OwnIcons(CardFolder):
+    def pictures(self, icons: dict) -> list[bytes]:
+        """The icons of one car, one loco and one train card, in order."""
+        cfg = config.from_dict({"icons": icons}, self.tmp)
+        cards = [Card("car", "BOX CAR", "NW", "1", "x", None), Card("loco", "LOCOMOTIVE", "NW", "2", "x", None),
+                 Card("train", "TRAIN", "NW", "3", "x", None, orders=("Go.",))]
+        doc = Document(layout.build_sheet(cards, self.tmp / "i.docx", cfg))
+        return [doc.part.related_parts[b.get(qn("r:embed"))].blob for b in doc.element.body.iter(qn("a:blip"))]
+
+    def test_own_icons_print_on_every_kind_of_card(self):
+        plugin = [layout.ICONS[name].read_bytes() for name in ("road_name", "road_number", "description")]
+        self.assertEqual(self.pictures({}), plugin * 3)
+        own = {}
+        for name in layout.ICONS:
+            Image.new("RGB", (30, 30), (len(name), 0, 0)).save(self.tmp / f"{name}.png")
+            own[name] = (self.tmp / f"{name}.png").read_bytes()
+        self.assertEqual(self.pictures({n: f"{n}.png" for n in own}), list(own.values()) * 3)
+        self.assertEqual(self.pictures({"road_number": "road_number.png"}),
+                         [plugin[0], own["road_number"], plugin[2]] * 3)
+
+    def test_refusals(self):
+        for bad, word in (({"road_name": "gone.png"}, "icons.road_name: there is no file"),
+                          ({"description": 3}, "icons.description must be"), ({"number": "x.png"}, "icons.number")):
+            with self.subTest(word), self.assertRaises(SystemExit) as err:
+                self.pictures(bad)
+            self.assertIn(word, str(err.exception))
+
+
 class Icons(unittest.TestCase):
     def test_small_transparent_black_icons(self):
         for name in ("railroad", "number", "pencil"):
