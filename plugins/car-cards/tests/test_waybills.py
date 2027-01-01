@@ -207,7 +207,7 @@ class WaybillSettings(Case):
 class TrainCards(Case):
     def test_orders_then_ruled_lines_in_place_of_the_picture(self):
         card = slots(layout.build_sheet(trains.train_cards([TRAIN]), self.tmp / "t.docx", self.cfg))[0]
-        rule = "_" * 46
+        rule = "_" * 44  # 46 wrap on the poker card
         self.assertEqual(card, ["TVR", "TRAIN", "WORK ORDERS", "1. Lift the empties.", "    at the yard.", *[rule] * 5,
                                 "ROAD NAME:", "Valley Central", "ROAD NUMBER:", "VC-7", "DESCRIPTION:", "Hilltop turn",
                                 self.cfg.form])

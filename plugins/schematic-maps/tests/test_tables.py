@@ -167,6 +167,37 @@ class Panel(unittest.TestCase):
         self.assertEqual(sorted(drawn), ["Switch 3", "Switch 5", "Switch 5"])
         self.assertEqual(set(by_user(root, "turnouts", "turnout")), set(drawn))
 
+    def rewritten(self, preferences=None, title=("", "")):
+        """The example's file with more `preferences`, `title` put for another in its layer files, and what it says."""
+        with TemporaryDirectory() as folder:
+            data, graph, out = Path(folder) / "data", Path(folder) / "graph.json", Path(folder) / "tables.xml"
+            shutil.copytree(helpers.data_with_signals(), data)
+            for path in data.glob("*.json"):
+                path.write_text(path.read_text().replace(*title) if title[0] else path.read_text())
+            prefs = data / "example.preferences.json"
+            prefs.write_text(json.dumps(json.loads(prefs.read_text()) | (preferences or {})))
+            graph.write_text(json.dumps(helpers.graph()))
+            log = tables.write(graph, "example", data, out)
+            return slots.Index(ET.parse(out).getroot().find("LayoutEditor")).masts(), log
+
+    def test_two_levels_may_share_their_first_word(self):
+        named, _log = self.rewritten({"band_order": ["Upper"]}, ("Lower level", "Upper deck"))
+        self.assertEqual({m["mast"]: m["facing"] for m in named},
+                         {m["mast"]: m["facing"] for m in slots.Index(made().find("LayoutEditor")).masts()})
+
+    def test_a_label_with_no_clean_spot_is_left_off_and_said(self):
+        masts, log = self.rewritten({"rotate_bands": ["Lower"]})
+        self.assertEqual(len(masts), 29)
+        self.assertIn("panel: le labels: label 'TO UPPER LEVEL' lies on a track (left out)", "\n".join(log))
+
+    def test_a_half_to_wire_reversed_is_said(self):
+        with TemporaryDirectory() as folder:
+            graph = Path(folder) / "graph.json"
+            graph.write_text(json.dumps(xover_legs.graph()))
+            (Path(folder) / "x.plan_overrides.json").write_text(json.dumps({"_layer": 1, "train_cm": 100}))
+            log = tables.write(graph, "x", folder, Path(folder) / "tables.xml")
+        self.assertRegex("\n".join(log), "switch 5B .*wire its machine reversed")
+
     def test_it_has_the_plan_s_name_when_the_sheet_has_no_title(self):
         opts = sheet.options("example", helpers.data_with_signals(), preferences=False)
         self.assertEqual(tables_panel.title_of(opts, "example"), "example")

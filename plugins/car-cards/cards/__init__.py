@@ -1,2 +1,2 @@
 """Car and locomotive cards from phone photos. Run `cards --help` (bin/cards) for the commands."""
-__version__ = "0.2.2"
+__version__ = "0.2.3"
