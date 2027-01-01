@@ -25,6 +25,8 @@ def bind_masts(P, bands, masts, chains, turn_bounds, compact=False, gantry=True,
     direction and out of switch cells (shift_gaps), and each mast is drawn at its clearest spot (place_mast).
     `max_cols`: columns are taken out (trim_columns) once the gaps are set and before the spots are chosen."""
     known = {sg["mast"]: sg for _, _, o in bands for sg in o.get("signals") or ()}
+    known |= {name: {"mast": name, "toward": e["place"].get("switch"), "dir": e["place"].get("dir"),
+                     "heads": e["place"]["heads"]} for name, e in masts.items() if "place" in e}
     unknown = set(masts) - set(known)
     if unknown:
         raise SchematicError(f"bindings name mast {', '.join(sorted(unknown))}, which no band's signals have")
@@ -32,7 +34,8 @@ def bind_masts(P, bands, masts, chains, turn_bounds, compact=False, gantry=True,
     for name, e in sorted(masts.items()):
         if known[name].get("kind") == "virtual":
             raise SchematicError(f"mast {name} is virtual (Dispatcher only): it is not drawn")
-        hits = [(bi, sg, spot) for bi, (_, band, o) in enumerate(bands) for sg in o.get("signals") or ()
+        hits = placed(bands, name, e["place"], known[name]) if "place" in e else [
+                (bi, sg, spot) for bi, (_, band, o) in enumerate(bands) for sg in o.get("signals") or ()
                 if sg["mast"] == name for spot in [mast_piece(sg, band["strands"], band["nodes"])]
                 if spot is not None and (bi, spot[0]) in chains]
         if len(hits) != 1:
@@ -85,6 +88,15 @@ def bind_masts(P, bands, masts, chains, turn_bounds, compact=False, gantry=True,
         P.signals[(cell, edge)] = dict(mast=pl["name"], name=e.get("name") or pl["name"], loc=loc,
                                        orient=orient, pantype=e.get("pantype") or f"LAMP{heads}",
                                        template=e.get("template"))
+
+
+def placed(bands, name, place, sg):
+    """bind_masts' hit for a mast the bindings give a `place`: [(band, sg, (track, cm from `to`, track cm, `to`))]."""
+    hits = [(bi, sg, (place["track"], float(place["at"] == "far"), 1.0, place["to"]))
+            for bi, (_, band, _o) in enumerate(bands) if place["track"] in band["strands"]]
+    if not hits:
+        raise SchematicError(f"mast {name}: no drawn band has its track {place['track']}")
+    return hits
 
 
 def gantry_look(P, g, spots, boxes, lines):

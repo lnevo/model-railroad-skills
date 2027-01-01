@@ -9,7 +9,7 @@
     python3 -m schematic signals TABLES.xml GRAPH.json NAME OUT.json --data DIR [--numbers ..] [--lengths ..]
     python3 -m schematic propose GRAPH.json NAME OUT.json --data DIR --train-cm N [--ends WEST EAST]
                               the main line and the interlockings, to save in the plan overrides and correct
-    python3 -m schematic tables GRAPH.json NAME OUT.xml --data DIR [--logic STORE.xml]
+    python3 -m schematic tables GRAPH.json NAME OUT.xml --data DIR [--logic STORE.xml] [--cats-bindings OUT.json]
                               the JMRI tables and panel: blocks, turnouts, sensors, signal heads and masts
     python3 -m schematic draw OUT.svg --data DIR GRAPH.json:NAME [GRAPH.json:NAME ...] [--no-preferences]
     python3 -m schematic detail OUT --data DIR GRAPH.json:NAME ... [--station NAME ...] [--switches N ... --name TITLE]
@@ -129,6 +129,8 @@ def run(argv=None):
     p.add_argument("--data", required=True)
     p.add_argument("--logic", metavar="STORE.xml",
                    help="a file JMRI stored after discovering Signal Mast Logic: its logic is put in the tables")
+    p.add_argument("--cats-bindings", metavar="OUT.json",
+                   help="also write the bindings of a CATS panel to the same devices, for `cats --bindings`")
 
     for name, helptext in (("draw", "draw the sheet"), ("report", "rule checks and drawing faults"),
                            ("fingerprint", "the grid as JSON, for golden tests")):
@@ -290,7 +292,7 @@ def run(argv=None):
                                                "interlockings": got.interlockings}, indent=1) + "\n")
             print("\n".join(got.log))
         elif a.cmd == "tables":
-            _say(tables.write(a.graph, a.name, a.data, a.out, a.logic))
+            _say(tables.write(a.graph, a.name, a.data, a.out, a.logic, a.cats_bindings))
         elif a.cmd == "draw":
             s = build(a)
             s.write(a.out)

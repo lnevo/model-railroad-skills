@@ -21,7 +21,7 @@ schematic plan plan.any graph.json [--section +Name] [--district-map map.json] [
 schematic anyplan plan.any [--report] [--parts parts.json] [--cut Z --stubs lower.json upper.json]   the .any read directly
 schematic signals tables.xml graph.json NAME NAME.signals.json --data DIR --numbers numbers.csv --lengths lengths.csv
 schematic propose graph.json NAME proposed.json --data DIR --train-cm N [--ends WEST EAST]   the main line and the interlockings
-schematic tables graph.json NAME tables.xml --data DIR [--logic STORE.xml]   the JMRI tables and panel: blocks, turnouts, sensors, signals
+schematic tables graph.json NAME tables.xml --data DIR [--logic STORE.xml] [--cats-bindings b.json]   the JMRI tables and panel: blocks, turnouts, sensors, signals
 schematic draw sheet.svg --data DIR graph.json:NAME
 schematic report --data DIR graph.json:NAME
 schematic fingerprint golden.json --data DIR graph.json:NAME
@@ -74,6 +74,13 @@ Results on AnyRail's 38 example layouts, with credits and every sheet: [`docs/an
 
 Since 0.1.53 the solve draws the same sheets faster than 0.1.52 did: the column search prices a move from the tracks it moves, a clearance rule is tested without spreading the columns, the row search stops one sweep after its last gain and skips a leg it cannot win with, and the turnback search drops a set of runs that cannot face round its loops before trying it. A big band (100 switches or more, or 20 or more independent loops) gets a lighter search, logged as a warning: only its 3 cheapest orientations that settle are laid out, the row search tries its other starts in the first round only, and a switch tried with its other leg level re-solves only the rows next to it. Smaller bands are drawn as before.
 
+Since 0.1.86 `schematic tables` also writes the bindings of a CATS panel, with `--cats-bindings b.json`. `schematic cats panel.xml --data DIR graph.json:NAME --bindings b.json --templates-from desk.xml` then draws a CATS panel on the same turnouts, sensors and masts. Run both commands again when the plan changes.
+
+- The blocks and the closed leg of each switch are those of the Layout Editor panel. A track too short for a block of its own between its neighbours gets more cells. The middle of a double crossover (`OS 6 X`) has no detector.
+- CATS reads a switch from its turnout's state in JMRI: from the sensors given as `feedback`, or the last command where there are none.
+- `desk.xml` is a CATS panel that has the signal templates named `single` and `double`. They fit the `basic` signal system only (see the table below). Hidden masts are left out.
+- CATS reads internal, MQTT and LCC names as JMRI writes them. Load the tables before the CATS panel.
+
 Since 0.1.85 the file `schematic tables` writes also holds the Layout Editor panel, drawn as `schematic le` draws it and bound to the blocks, turnouts and masts of the same file, so stock JMRI 5.16 needs only the one file. It stops, with the reason, when a mast fits no slot.
 
 - The panel is named by the first line of the sheet's `title`, or `NAME` when there is none. Its rows are 48 px apart; the `le_` preferences hold, `le_row` too.
@@ -108,12 +115,12 @@ Since 0.1.84 `schematic tables` writes the JMRI tables of a plan: an occupancy b
 
 `signal_system` is your choice. The masts stand in the same places with each; only what they can show differs. `schematic/signal_systems.py` holds them as data, and another of JMRI's systems is one more entry.
 
-| `signal_system` | Where a route can diverge | Default thrown speed | Known limit |
-|---|---|---|---|
-| `basic` (used when none is given) | two heads | Restricted | no warning that the next signal shows Approach or a diverging route |
-| `CSX-1998` | two heads | Medium | a diverging route can show an aspect for a straight one, depending on the next signal; on a two-head dwarf a straight route up to a Stop shows a diverging aspect |
-| `CSX-1998-three-heads` | three heads on a high mast, two on a dwarf | Medium | the same two limits, on two-head dwarfs only |
-| `BNSF-1996` | two heads | Medium | JMRI has no dwarf of it, so a dwarf is drawn as a high signal; two aspects flash, so the heads must be able to. Restricting is turned off on one-head masts |
+| `signal_system` | Where a route can diverge | Default thrown speed | CATS signal templates | Known limit |
+|---|---|---|---|---|
+| `basic` (used when none is given) | two heads | Restricted | `single`, `double` | no warning that the next signal shows Approach or a diverging route |
+| `CSX-1998` | two heads | Medium | none: shown, not set by CATS | a diverging route can show an aspect for a straight one, depending on the next signal; on a two-head dwarf a straight route up to a Stop shows a diverging aspect |
+| `CSX-1998-three-heads` | three heads on a high mast, two on a dwarf | Medium | none: shown, not set by CATS | the same two limits, on two-head dwarfs only |
+| `BNSF-1996` | two heads | Medium | none: shown, not set by CATS | JMRI has no dwarf of it, so a dwarf is drawn as a high signal; two aspects flash, so the heads must be able to. Restricting is turned off on one-head masts |
 
 With every one of them, Signal Mast Logic does not hold opposing trains apart between two sidings: it knows no direction of traffic.
 
@@ -285,6 +292,7 @@ Without `--bindings` the panel has no sensor or turnout bindings and no signals;
 - **switches**, by label, or `label/alias` for one of several switches with that number (a key that is not a whole label splits at its last `/`; labels compare as text): `block` names its OS block (or, for a double crossover, `corners` names a block for each leg A to D and `X` the middle, by default `OS <number>a` to `d` and `OS <number> X`, and `"corners": "one"` or a `block` makes it one OS block; see 0.1.31 and 0.1.41) (switches of one number given different blocks keep apart; switches given one block name share one block, and that name is never suffixed or shared with another block), `normal` picks the CATS normal leg (default B; for a single crossover half, its leg that is not the link to the other half), `label` replaces the number shown at its points (such as 23A and 23B for the two halves of a crossover), and `routes` gives each leg's IOSPECs (`ROUTECOMMAND`, `SELECTEDREPORT`, `NOTSELECTEDREPORT`). Double crossovers take a `block` or `corners`, not both.
 - **blocks**, by the panel's block name (after the switches' `block`s): `name` renames it, so a short track between two switches can join one of their OS blocks. Blocks end up as one only when the bindings name them all (a block keyed in `blocks` or named by a switch `block` keeps its own name); renaming onto a block the bindings do not mention stops the run, and each merge is reported; `station`, `discipline`, and the `occupied` and `unoccupied` IOSPECs.
 - **masts**, by the name in the signals layer, field or planned (virtual masts are not drawn): `name` is the SECSIGNAL text (the layout's mast name), `template` the physical signal template, `pantype` the panel lamp (default `LAMP` and the head count). Each mast goes on the block boundary nearest where it stands on its run, on the edge of the block it protects (the side its move is heading for), facing out of that block, on the right-hand side of the move.
+- **tracks**, and a mast's `place`, are written by `schematic tables --cats-bindings` (0.1.86): the block each track is in, by track id, and where a mast stands, which then needs no entry in the signals layer.
 - An IOSPEC holds `DECADDR`, `JMRIPREFIX`, `USER_NAME` (also `JMRIDEVICE`, `EXIT_CMD`, `DELAY`) and its `command`, `close` or `throw`. Keys starting with `_` are notes. A name the panel does not have, or an unknown field, stops the run.
 
 `--templates-from DESK.xml` copies the `SIGNALTEMPLATE`, `JMRINAME` and `COLORDEFINITION` elements of an existing CATS panel, so the masts' templates and the IOSPECs' device prefixes resolve and the colours match (CATS paints a block with no occupancy sensors in its DARK colour, grey by default); a mast naming a template the panel has no `SIGNALTEMPLATE` for stops the run. The cell rules are in [`skills/schematic-maps/references/cats-grid.md`](skills/schematic-maps/references/cats-grid.md).

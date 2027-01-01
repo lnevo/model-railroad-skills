@@ -23,13 +23,14 @@ mast's is its place in their order. A switch whose double crossover has a block 
 """
 from __future__ import annotations
 
+import json
 import re
 import xml.etree.ElementTree as ET
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from . import (block_layer, direction_breaks, jmri_sml, jmri_xml, le, mast_plan, mileposts, plan_tracks, propose, sheet,
+from . import (block_layer, cats_tables, direction_breaks, jmri_sml, jmri_xml, le, mast_plan, mileposts, plan_tracks, propose, sheet,
                tables_panel)
 from .cats_devices import split_system_name
 from .core import SchematicError, number_order, xover_names
@@ -368,9 +369,10 @@ def summary(root: ET.Element) -> str:
             f"{root.find('LayoutEditor').get('name')!r}")
 
 
-def write(graph: str | Path, name: str, data: str | Path, out: str | Path, logic: str | Path | None = None) -> list[str]:
-    """Write the tables of a plan to `out`, with the Signal Mast Logic of `logic` when given. Returns what to tell the
-    owner."""
+def write(graph: str | Path, name: str, data: str | Path, out: str | Path, logic: str | Path | None = None,
+          cats_bindings: str | Path | None = None) -> list[str]:
+    """Write the tables of a plan to `out`, with the Signal Mast Logic of `logic` when given, and the bindings of a CATS
+    panel to the same devices to `cats_bindings` when given. Returns what to tell the owner."""
     plan = read_plan(graph, name, data)
     facts = read_facts(sheet.options(name, data, preferences=False), plan)
     root, notes = tables(plan, facts)
@@ -378,9 +380,17 @@ def write(graph: str | Path, name: str, data: str | Path, out: str | Path, logic
     if logic:
         if gaps := merge_logic(root, logic):
             log.append(f"no Signal Mast Logic for {', '.join(gaps)}: run JMRI's discovery again")
-    made = text(root)
-    try:
-        Path(out).write_bytes(made)
-    except OSError as exc:
-        raise SchematicError(f"{out}: cannot write the tables ({exc.strerror})") from None
-    return [*log, f"signals: {facts.system.folder}. {facts.system.limit}", f"wrote {out}: {summary(root)}"]
+    files = [(out, "tables", text(root))]
+    wrote = [f"wrote {out}: {summary(root)}"]
+    if cats_bindings:
+        given, said = cats_tables.bindings(root, plan.drawing, plan.masts, facts.system)
+        log += said
+        files.append((cats_bindings, "CATS bindings", (json.dumps(given, indent=1) + "\n").encode()))
+        wrote.append(f"wrote {cats_bindings}: CATS bindings of " +
+                     ", ".join(f"{len(given[k])} {k}" for k in ("switches", "blocks", "masts")))
+    for path, what, made in files:
+        try:
+            Path(path).write_bytes(made)
+        except OSError as exc:
+            raise SchematicError(f"{path}: cannot write the {what} ({exc.strerror})") from None
+    return [*log, f"signals: {facts.system.folder}. {facts.system.limit}", *wrote]

@@ -101,6 +101,8 @@ Settings that are tuning, not per-switch hints: `ladder_link_max_cm` (40) and `l
 
 `schematic tables graph.json NAME tables.xml --data folder` writes one file for stock JMRI: the blocks, turnouts, sensors, signal heads and masts, and the Layout Editor panel bound to them. Ask the reader for the longest train, how the turnouts and detectors are connected (each JMRI connection's prefix and kind, and the system names), and the signal system, telling them each one's limits from the README. They go in the plan overrides as `train_cm`, `connections`, `devices` and `signal_system`. Without hardware leave `devices` out: everything is internal. The README has the form.
 
+For a CATS panel on the same devices, add `--cats-bindings b.json` and give that file to `schematic cats --bindings`. Only the `basic` signal system has CATS signal templates; with another, tell the reader that CATS shows the signals but does not set them.
+
 ## Signal Mast Logic
 
 Never write Signal Mast Logic by hand or predict it: JMRI discovers it. `jython/discover_sml.py`, in the plugin folder, does that inside PanelPro once the tables hold the panel, its blocks and its masts. Show the reader its first lines, which list the settings, before running it.

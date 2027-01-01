@@ -180,20 +180,21 @@ def column_shift(widen):
     return lambda gx: sum(w for c, w in widen.items() if c + 1 <= gx)
 
 
-def widened_columns(title, band, drawn, reach, log):
+def widened_columns(title, band, drawn, reach, log, own=(), scale=1):
     """{grid column: extra cells} for a compact panel: a level track between two switches gets the cells it needs
     for their OS blocks to part (each reaching its `reach` cells), added to its first grid column. A column is left
     alone (logged) when a slope across it has no level track to give the extra cells to. The check stretches the
-    same points panel() draws, less its constant offset (stretched depends only on differences)."""
+    same points panel() draws, less its constant offset (stretched depends only on differences). A track in `own`, which the bindings give a block
+    of its own, gets a cell more, whatever its ends and slopes; `scale` is the cells per grid unit."""
     nodes, strands = band["nodes"], band["strands"]
     sw = lambda n: nodes[n]["kind"] in ("switch", "dx")
     widen = {}
     for sid, s in sorted(strands.items()):
         u, v = s["src"][0], s["dst"][0]
         line = drawn.get(sid) or []
-        if not line or not (sw(u) and sw(v)) or len({p[1] for p in line}) != 1:
+        if not line or sid not in own and (not (sw(u) and sw(v)) or len({p[1] for p in line}) != 1):
             continue
-        short = reach.get(u, 0) + reach.get(v, 0) - int(round(abs(line[-1][0] - line[0][0])))
+        short = reach.get(u, 0) + reach.get(v, 0) + (sid in own) - int(round(scale * abs(line[-1][0] - line[0][0])))
         if short > 0:
             c = math.floor(min(p[0] for p in line))
             widen[c] = max(widen.get(c, 0), short)
@@ -202,7 +203,7 @@ def widened_columns(title, band, drawn, reach, log):
         bad = set()
         for sid, line in sorted(drawn.items()):
             if sid in strands and line and \
-                    stretched([(p[0] + extra(p[0]), p[1]) for p in line], free_ends(band, sid)) is None:
+                    stretched([(scale * p[0] + extra(p[0]), scale * p[1]) for p in line], free_ends(band, sid)) is None:
                 lo, hi = min(p[0] for p in line), max(p[0] for p in line)
                 bad |= {c for c in widen if lo <= c < hi}
         if not bad:
