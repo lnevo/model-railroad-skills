@@ -5,12 +5,15 @@ plan() places the masts of the levels drawn, from the sheet and its tracks (mast
 
 1. Home masts (mast_rule.home_masts).
 2. Intermediates, in pairs, as absolute permissive block has them: at each block boundary inside a running track with an
-   end in an interlocking, where both blocks hold a train. Running track is as mast_rule has it. Each is named from its
+   end in an interlocking, where both blocks hold a train. Running track is as mast_rule has it, and here also a track
+   that comes back to the interlocking it left. Each is named from its
    milepost in tenths, odd westbound and even eastbound, after its level's line code. West is toward the lower milepost;
    on a balloon loop, which starts and ends at one switch, the eastbound mast faces half 1. A number another
    intermediate holds moves on to the next free one (assign_numbers).
 3. Virtual masts, hidden ones that only end a route: every route of each home mast is walked to the first visible mast
    (mast_routes.route_ends), and one that reaches a buffer stop first gets a mast there, facing it. Nothing else does.
+
+It prints each home mast on the main with no signal governing the approach to it (no_approach_signal).
 """
 from __future__ import annotations
 
@@ -21,8 +24,8 @@ from typing import Any, Literal, NamedTuple, NotRequired, TypedDict
 
 from .block_layer import LOOP_HALF, BandBlocks, Layer
 from .core import JUNCTION, TAU, SchematicError, crossover_halves, number_order, switch_number
-from .mast_routes import route_ends
-from .mast_rule import Drawn, HomeMast, Rules, home_masts, mast_legs, rail_of, running_tracks
+from .mast_routes import approach_unsignalled, route_ends
+from .mast_rule import Drawn, HomeMast, Rules, home_masts, mast_legs, rail_of, running_names
 from .mileposts import MILE_IN
 from .plan_tracks import Band, Bands, Joined, Leg, Track, by_leg, end_leg, end_order, runs
 
@@ -131,7 +134,24 @@ def plan(drawn: Drawn, rules: Rules, layer: Layer, naming: Naming, *, home: list
     names = [m["name"] for m in (*got["home"], *got["intermediates"], *got["virtual"])]
     if twice := sorted({n for n in names if names.count(n) > 1}, key=number_order):
         raise SchematicError(f"mast names given twice: {', '.join(twice)}")
+    for m in no_approach_signal(drawn, home, got["intermediates"]):
+        print(f"mast_plan: no signal governs the approach to home signal {m['name']} on {m['track']} (49 CFR 236.310)",
+              file=sys.stderr)
     return got
+
+
+def no_approach_signal(drawn: Drawn, home: Sequence[HomeMast], inter: Sequence[Intermediate]) -> list[HomeMast]:
+    """The home masts on the main that a train can come to with no signal before them, other than one that leaves a yard
+    or station (mast_routes.approach_unsignalled; 49 CFR 236.310). A way from a level not in `drawn.levels` is not
+    judged: its signals are not in this plan."""
+    at = mast_legs(home)
+    posts = {bi: at.get(bi, set()) for bi, (title, _b, _o) in enumerate(drawn.bands) if title in drawn.levels}
+    ahead: defaultdict[int, set[Leg]] = defaultdict(set)
+    for x in inter:
+        ahead[x["band"]].add(x["to"])
+    track = by_leg(drawn.found)
+    return [m for m in home if track[(m["band"], m["node"], m["leg"])]["main"]
+            and approach_unsignalled(drawn.bands, (m["band"], m["node"], m["leg"]), posts, ahead, drawn.joined)]
 
 
 def run_blocks(band: Band, blocks: BandBlocks) -> list[BlockRun]:
@@ -199,7 +219,7 @@ def assign_numbers(pending: Sequence[Pending]) -> list[Intermediate]:
 def intermediates(drawn: Drawn, rules: Rules, layer: Layer, naming: Naming, band_runs: BandRuns) -> list[Intermediate]:
     """Step 2 (module text), over each band's runs."""
     bands, cm = drawn.bands, layer.cm
-    running = running_tracks(bands, drawn.found, rules.cp_of)
+    running = running_names(drawn, rules)
     track_at = by_leg(drawn.found)
     pending: list[Pending] = []
     for bi, band_run in sorted(band_runs.items()):
@@ -325,8 +345,7 @@ def _buffer_stops_reached(bands: Bands, joined: Joined, home: Sequence[HomeMast]
     posts = mast_legs(home)
     out: defaultdict[tuple[int, str], set[str]] = defaultdict(set)
     for m in home:
-        _signal, stops = route_ends(bands, (m["band"], m["node"], m["leg"]), posts, joined)
-        for stop in stops:
+        for stop in route_ends(bands, (m["band"], m["node"], m["leg"]), posts, joined):
             out[stop].add(m["name"])
     return out
 

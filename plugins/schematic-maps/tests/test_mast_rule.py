@@ -4,6 +4,7 @@ import unittest
 import helpers  # noqa: F401  the plugin on the module path
 import signal_plan
 from schematic import mast_rule
+from schematic.block_overrides import MastExceptions, MastRow, Overrides, mast_exceptions
 from schematic.core import SchematicError
 from schematic.mast_rule import Rules
 
@@ -46,31 +47,54 @@ class Example(unittest.TestCase):
 
 
 class Placing(unittest.TestCase):
-    def test_a_track_inside_an_interlocking_that_holds_a_train_has_a_mast_at_each_end(self):
-        ends = {"X": "open", "Y": "open"}
-        for cm, no_train, want in ((200.0, (), {"1A", "1B", "3A", "3B"}), (150.0, (), {"1A", "3B"}),
-                                   (200.0, [frozenset("13")], {"1A", "3B"})):
+    def test_a_track_that_holds_a_train_splits_an_interlocking_in_two(self):
+        rules, high = Rules({"1": "CP", "3": "CP"}, 150.0), "one-searchlight"
+        one, two = {"1": ("CP", "1"), "3": ("CP", "1")}, {"1": ("CP", "1"), "3": ("CP", "3")}
+        for cm, no_train, inner, parts in (
+                (200.0, (), {"1B": high, "3A": "two-searchlight"}, two), (150.0, (), {}, one),
+                (200.0, [frozenset("13")], {}, one)):
             with self.subTest(cm=cm, no_train=no_train):
-                drawn = made([("W", "X", "1A", 200.0), ("I", "1B", "3A", cm), ("E", "3B", "Y", 200.0)], ends=ends)
-                rules = Rules({"1": "CP", "3": "CP"}, 150.0, no_train=frozenset(no_train))
-                self.assertEqual({leg for leg, _kind in masts(drawn, rules).values()}, want)
+                drawn = made([("W", "X", "1A", 200.0), ("I", "1B", "3A", cm), ("E", "3B", "Y", 200.0),
+                              ("F", "3C", "Z", 200.0)], ends={"X": "open", "Y": "open", "Z": "open"})
+                given = rules._replace(no_train=frozenset(no_train))
+                self.assertEqual(mast_rule.interlockings(drawn.found, given), parts)
+                got = dict(masts(drawn, given).values())
+                self.assertEqual({leg: kind for leg, kind in got.items() if leg in ("1B", "3A")}, inner)
+                self.assertEqual(got.keys() - {"1B", "3A"}, {"1A", "3B", "3C"})
 
-    def test_a_mast_kept_only_by_one_that_is_left_out_goes_too(self):
-        tracks = [("W", "X", "1A", 200.0), ("I", "1B", "3A", 200.0), ("S", "1C", "P", 20.0), ("T", "3B", "Q", 20.0),
-                  ("U", "3C", "R", 20.0)]
-        rules = Rules({"1": "CP 1", "3": "CP 3"}, 150.0)
-        self.assertEqual(masts(made(tracks), rules), {})
-        self.assertEqual(masts(made(tracks, ends={"X": "helix"}), rules), {"2L": ("1B", "one-searchlight")})
+    def test_a_long_way_round_splits_nothing_and_is_off_the_main(self):
+        drawn = made([("Short", "1B", "3B", 30.0), ("Round", "1C", "3C", 400.0), ("W", "X", "1A", 200.0)])
+        rules = Rules({"1": "CP", "3": "CP"}, 150.0)
+        self.assertEqual(set(mast_rule.interlockings(drawn.found, rules).values()), {("CP", "1")})
+        self.assertEqual({leg: k for leg, k in masts(drawn, rules).values() if leg != "1A"},
+                         {"1C": "one-low", "3C": "one-low"})
+        given = rules._replace(given=MastExceptions(running=frozenset({"Round"})))
+        self.assertEqual({leg: k for leg, k in masts(drawn, given).values() if leg != "1A"},
+                         {"1C": "one-searchlight", "3C": "one-searchlight"})
 
-    def test_a_route_back_to_its_own_mast_reaches_no_other_signal(self):
-        tracks = [("P", "1A", "7B", 200.0), ("Q", "1B", "7A", 200.0), ("S", "1C", "X", 20.0), ("T", "7C", "Y", 20.0)]
-        self.assertEqual(masts(made(tracks), Rules({"1": "CP 1"}, 150.0)), {})
+    def test_a_switch_outside_an_interlocking_joins_no_two_inside(self):
+        drawn = made([("W", "1A", "9A", 130.0), ("E", "9B", "3A", 130.0), ("S", "9C", "Q", 20.0),
+                      ("Siding", "1C", "3C", 270.0)], main="WE")
+        got = dict(masts(drawn, Rules({"1": "CP", "3": "CP"}, 150.0)).values())
+        self.assertEqual((got["1C"], got["3C"]), ("one-searchlight", "one-searchlight"))
 
-    def test_a_spur_off_the_main_outside_an_interlocking_has_an_exit_dwarf(self):
-        tracks = [("M", "X", "7A", 200.0), ("N", "7B", "Y", 200.0), ("Spur", "7C", "Z", 60.0)]
-        ends = {"X": "helix", "Y": "helix"}
-        self.assertEqual(masts(made(tracks, main="MN", ends=ends), Rules({}, 150.0)), {"8L": ("7C", "one-low")})
-        self.assertEqual(masts(made(tracks, ends=ends), Rules({}, 150.0)), {})
+    def test_a_mast_whose_routes_reach_no_signal_is_placed_unless_the_owner_leaves_it_out(self):
+        tracks = [("W", "X", "1A", 200.0), ("S", "1B", "P", 20.0), ("T", "1C", "Q", 20.0)]
+        rules = Rules({"1": "CP"}, 150.0)
+        self.assertEqual(masts(made(tracks), rules), {"2R": ("1A", "two-low")})
+        given = rules._replace(given=MastExceptions(no_home=frozenset({("W", "1")})))
+        self.assertEqual(masts(made(tracks), given), {})
+
+    def test_a_short_track_to_a_bumper_has_no_mast_and_one_that_runs_off_the_drawing_has(self):
+        tracks = [("W", "X", "1A", 200.0), ("S", "1B", "P", 20.0), ("T", "1C", "Q", 20.0)]
+        self.assertEqual(masts(made(tracks, ends={"Q": "open"}), Rules({"1": "CP"}, 150.0)),
+                         {"2R": ("1A", "two-low"), "2L": ("1C", "one-low")})
+
+    def test_a_spur_outside_an_interlocking_has_an_exit_dwarf_only_by_override(self):
+        drawn = made([("M", "X", "7A", 200.0), ("N", "7B", "Y", 200.0), ("Spur", "7C", "Z", 60.0)], main="MN")
+        self.assertEqual(masts(drawn, Rules({}, 150.0)), {})
+        given = Rules({}, 150.0, given=MastExceptions(exit_dwarfs=frozenset({"Spur"})))
+        self.assertEqual(masts(drawn, given), {"8L": ("7C", "one-low")})
 
     def test_what_cannot_be_named_stops(self):
         ends = {k: "open" for k in "XYZ"}
@@ -86,6 +110,31 @@ class Placing(unittest.TestCase):
             mast_rule.home_masts(loop, Rules({"1": "CP"}, 150.0))
         with self.assertRaisesRegex(SchematicError, "Main level: no switch directions"):
             mast_rule.home_masts(drawn._replace(rails={}), Rules({}, 150.0))
+
+
+class Exceptions(unittest.TestCase):
+    """The owner's mast rows, by the tracks of a plain switch 1 between tracks W and S and a spur T."""
+
+    def given(self, **rows):
+        drawn = made([("W", "3A", "1A", 200.0), ("S", "1B", "5A", 200.0), ("T", "1C", "Q", 60.0)])
+        return mast_exceptions(drawn.found, drawn.levels, Overrides("list.csv", **rows))
+
+    def test_rows_name_tracks_by_their_end_switches(self):
+        got = self.given(running=[MastRow(2, 1, ("1", "5")), MastRow(3, 2, ("1", "9"))],      # line 3: another level
+                         no_home=[MastRow(4, 1, ("1", "3"), end="1")], exit_dwarfs=[MastRow(5, 1, ("1", ""))])
+        self.assertEqual(got, MastExceptions(frozenset("S"), frozenset({("W", "1")}), frozenset("T")))
+
+    def test_a_row_that_does_not_fit_stops(self):
+        helix = made([("Up", "X", "1A", 200.0)], ends={"X": "helix"})
+        with self.assertRaisesRegex(SchematicError, "end H is neither end switch of Up"):
+            mast_exceptions(helix.found, helix.levels,
+                            Overrides("list.csv", no_home=[MastRow(2, 1, ("1", "H"), end="H")]))
+        for message, rows in (
+                ("no track runs Switch 1 to Switch 9", dict(running=[MastRow(2, 1, ("1", "9"))])),
+                ("end blank is neither end switch of W", dict(no_home=[MastRow(2, 1, ("1", "3"))])),
+                ("W is no spur", dict(exit_dwarfs=[MastRow(2, 1, ("1", "3"))]))):
+            with self.subTest(message), self.assertRaisesRegex(SchematicError, "list.csv: line 2 .*: " + message):
+                self.given(**rows)
 
 
 class RunningTracks(unittest.TestCase):

@@ -51,6 +51,17 @@ class Example(unittest.TestCase):
             ("End of 13 Spur 2", "east", ["2R"]), ("End of 21 Spur", "east", ["22R"]),
             ("End of 22 Spur", "east", ["23R"])])
 
+    def test_a_home_mast_on_the_main_with_no_signal_before_it_is_reported(self):
+        def report(drawn):
+            with contextlib.redirect_stderr(io.StringIO()) as said:
+                mast_plan.plan(drawn, signal_plan.RULES, self.layer, NAMING)
+            return said.getvalue()
+        self.assertEqual(report(self.drawn), "")
+        self.assertEqual(report(self.drawn._replace(joined={k: v for k, v in self.drawn.joined.items()
+                                                            if k[1].startswith("LINK")})),
+                         "".join(f"mast_plan: no signal governs the approach to home signal {m} (49 CFR 236.310)\n"
+                                 for m in ("23L on Track 22-H1", "2R on Track 1-H2")))
+
     def test_home_masts_given_are_the_ones_used(self):
         self.assertEqual(self.plan(home=self.home), self.plan())
 
@@ -94,7 +105,7 @@ class Intermediates(unittest.TestCase):
     def test_only_on_running_track_with_an_end_in_an_interlocking(self):
         self.assertEqual(self.pairs({}), [])
         self.assertEqual(self.pairs({"1": "CP 1"}, main=False), [])
-        self.assertEqual(len(self.pairs({"1": "CP 1", "3": "CP 1"}, main=False)), 2)    # long, inside one
+        self.assertEqual(len(self.pairs({"1": "CP 1", "3": "CP 1"}, main=False)), 2)    # back to the one it left
         self.assertEqual(len(self.pairs({"1": "CP 1", "3": "CP 3"}, main=False)), 2)    # a passing siding
 
     def test_off_the_milepost_count_stops(self):

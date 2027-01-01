@@ -45,7 +45,8 @@ def made(tracks, main=(), ends=None, rails=None):
             nodes.setdefault(n, new)[side][port] = name
             legs.append((n, port))
             sub = nodes[n].get("sub")
-            refs.append(("sw", n.rstrip("AB")) if switch else ("helix", "H") if sub == "helix" else ("bumper", None))
+            refs.append(("sw", n.rstrip("AB")) if switch else ("helix", "H") if sub == "helix" else
+                        ("open" if sub == "open" else "bumper", None))
         strands[name] = dict(src=legs[0], dst=legs[1], cm=cm, main=name in main, edge=name)
         found.append(plan_tracks.Track(level=1, ends=tuple(refs), legs=legs, band=0, plan_ends=(a, b), cm=cm,
                                        loop=legs[0][0] == legs[1][0], main=name in main, row=0, strands=[name],

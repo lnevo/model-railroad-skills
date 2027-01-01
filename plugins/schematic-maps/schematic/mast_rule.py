@@ -1,18 +1,16 @@
 """The home masts of a solved sheet, by rule.
 
-home_masts() puts a home mast at a switch's leg:
-- where a track from outside an interlocking meets one of its switches, unless the track ends at a bumper and is too
-  short to hold a train;
-- at both ends of a track inside an interlocking that holds a train, unless the owner says it holds none;
-- on a spur off a main track at a switch in no interlocking: an exit dwarf (signalled_spurs).
-A mast none of whose routes reaches another signal is left out (signalled).
+home_masts() puts a home mast where each track that enters an interlocking meets one of its switches, unless the track
+ends at a bumper and is too short to hold a train. A track that holds a train is never inside an interlocking: one
+between two switches of the owner's list splits them into two interlockings (49 CFR 236.753: the limits are the opposing
+home signals), or leaves the interlocking and comes back to it where a shorter way joins them too. The owner's
+exceptions (block_overrides.mast_exceptions) leave a home mast out, or put an exit dwarf on a spur.
 
 A mast is named by its switch number plus one and L or R: L where it is read by a westbound train, R by an eastbound
 one. Two of one number and letter take A and B in the plan order of the tracks they face (plan_tracks.letter_order). It
 has two heads where a route it governs can still diverge inside the interlocking, and is high (searchlight) on running
-track, a dwarf (low) elsewhere. Running track is the main route, a long track inside an interlocking, and a track that
-joins two interlockings (running_tracks). `kind` is the JMRI `basic` appearance: only the two-head ones show a
-diverging aspect there.
+track, a dwarf (low) elsewhere. Running track is the main route, a track that joins two interlockings (running_tracks),
+and what the owner adds. `kind` is the JMRI `basic` appearance: only the two-head ones show a diverging aspect there.
 """
 from __future__ import annotations
 
@@ -21,8 +19,9 @@ from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, NamedTuple, NotRequired, TypedDict
 
 from .block_layer import LOOP_HALF, half_name
+from .block_overrides import MastExceptions
 from .core import JUNCTION, TAU, SchematicError, number_order, switch_number
-from .mast_routes import facing_on_route, reaches_signal
+from .mast_routes import facing_on_route
 from .plan_tracks import (Band, Bands, Joined, Leg, LegKey, Levels, Track, TrackEnd, by_leg, far_leg, leg_ends,
                           letter_order, strands_at)
 
@@ -41,19 +40,21 @@ class Drawn(NamedTuple):
 class Rules(NamedTuple):
     """The owner's facts the masts are placed by: `cp_of` {switch number: interlocking}; `long_cm`, what a track must
     be longer than to hold a train; `corners` {double crossover: {leg: corner block}}; `split`, the names of the tracks
-    parted in two blocks; `no_train`, the tracks inside an interlocking that hold no train, by their two switches."""
+    parted in two blocks; `no_train`, the tracks that hold no train however long, by their two switches, so they split
+    no interlocking; `given`, the owner's other mast exceptions."""
     cp_of: Mapping[str, str]
     long_cm: float
     corners: Mapping[str, Mapping[str, str]] = {}
     split: frozenset[str] = frozenset()
     no_train: frozenset[frozenset[str]] = frozenset()
+    given: MastExceptions = MastExceptions()
 
 
 class HomeMast(TypedDict):
     """A home mast at leg `leg` of switch node `node`, at strand `strand` on row `row` of band `band`: `cp` its
-    interlocking ("" in none), `dir` the way it looks, `track` the block it faces, `half` that block's half of a balloon
-    loop (0 on any other track), `protects` a double crossover's corner block ("" at any other switch). `facing` and
-    `id` are the caller's to fill."""
+    interlocking as the owner lists it ("" in none), `dir` the way it looks, `track` the block it faces,
+    `half` that block's half of a balloon loop (0 on any other track), `protects` a double crossover's corner block (""
+    at any other switch). `facing` and `id` are the caller's to fill."""
     level: int
     cp: str
     switch: str
@@ -91,6 +92,37 @@ class LegSpot(NamedTuple):
     eastward: bool
 
 
+def holds_train(t: Track, rules: Rules) -> bool:
+    """Whether track `t` is longer than a train, unless the owner says it holds none."""
+    return t["cm"] > rules.long_cm and frozenset(v for _k, v in t["ends"]) not in rules.no_train
+
+
+def interlockings(found: Sequence[Track], rules: Rules) -> dict[str, tuple[str, str]]:
+    """{switch number: its interlocking}, the owner's (`rules.cp_of`) split at each track that holds a train: the
+    owner's name and the lowest of its switches that shorter tracks inside it join to that one."""
+    near: defaultdict[str, set[str]] = defaultdict(set)
+    for t in found:
+        ends = [v for k, v in t["ends"] if k == "sw" and v is not None]
+        if (len(ends) == 2 and rules.cp_of.get(ends[0]) == rules.cp_of.get(ends[1])
+                and not holds_train(t, rules)):
+            near[ends[0]].add(ends[1])
+            near[ends[1]].add(ends[0])
+    out: dict[str, tuple[str, str]] = {}
+    for first in sorted(rules.cp_of, key=number_order):
+        group, todo = {first}, [first]
+        while todo:
+            todo += (new := near[todo.pop()] - group)
+            group |= new
+        for s in group:
+            out.setdefault(s, (rules.cp_of[s], first))
+    return out
+
+
+def running_names(drawn: Drawn, rules: Rules) -> set[str]:
+    """The names of the tracks off the main route that count as running track."""
+    return running_tracks(drawn.bands, drawn.found, interlockings(drawn.found, rules)) | rules.given.running
+
+
 def through_leg(band: Band, node: str, leg: str) -> str | None:
     """The leg a train leaves a single crossover's half `node` by when it enters at `leg` and keeps to the half's
     through route (the points, A, and the leg that does not join the other half). None where `node` is no crossover
@@ -110,14 +142,14 @@ def through_leg(band: Band, node: str, leg: str) -> str | None:
     return rest if "A" in (leg, rest) else None
 
 
-def running_tracks(bands: Bands, found: Sequence[Track], cp_of: Mapping[str, str]) -> set[str]:
-    """The names of the tracks off the main route that count as running track: a chain of them that joins two
-    different interlockings, and may run on along the through route of a crossover half in no interlocking
-    (through_leg). A passing siding between two interlockings is one; a spur, a loop, a track up a helix or one that
-    ends in a yard is not."""
+def running_tracks(bands: Bands, found: Sequence[Track], cp_of: Mapping[str, Any]) -> set[str]:
+    """The names of the tracks off the main route that join two different interlockings (`cp_of`, interlockings): a
+    chain of them that runs from one to the other, and may run on along the through route of a crossover half in no
+    interlocking (through_leg). A passing siding between two interlockings is one; a spur, a loop, a track up a
+    helix or one that ends in a yard is not."""
     legs = by_leg(found)
 
-    def walk(t: Track, n: str, p: str, chain: dict[int, Track]) -> str | None:
+    def walk(t: Track, n: str, p: str, chain: dict[int, Track]) -> Any:
         """The interlocking a chain reaches leaving track `t` at its end (n, p), or None; `chain` collects it."""
         while True:
             band = bands[t["band"]][1]
@@ -147,27 +179,12 @@ def running_tracks(bands: Bands, found: Sequence[Track], cp_of: Mapping[str, str
     return out
 
 
-def signalled_spurs(found: Sequence[Track], cp_of: Mapping[str, str]) -> set[str]:
-    """The names of the spurs that get an exit dwarf: a track from a bumper to a switch in no interlocking, where
-    another track at that switch is main."""
-    out = set()
-    for t in found:
-        switches = [v for k, v in t["ends"] if k == "sw"]
-        if len(switches) != 1 or not any(k == "bumper" for k, _v in t["ends"]) or switches[0] in cp_of:
-            continue
-        if any(u["main"] and u is not t and u["level"] == t["level"] and ("sw", switches[0]) in u["ends"]
-               for u in found):
-            out.add(t["name"])
-    return out
-
-
 def home_masts(drawn: Drawn, rules: Rules) -> list[HomeMast]:
     """The home masts of the bands in `drawn.levels` (see the module text), named, in the order of the bands and their
     switches."""
     bands = drawn.bands
     ends = leg_ends(drawn.found)
-    running = running_tracks(bands, drawn.found, rules.cp_of)
-    spurs = signalled_spurs(drawn.found, rules.cp_of)
+    running = running_names(drawn, rules)
     out: list[HomeMast] = []
     order: dict[LegKey, LetterOrder] = {}
     for bi, (title, band, _o) in enumerate(bands):
@@ -181,11 +198,10 @@ def home_masts(drawn: Drawn, rules: Rules) -> list[HomeMast]:
                 if (bi, n, p) not in ends:
                     continue
                 spot = LegSpot(drawn.levels[title], bi, n, p, sid, srow.get(sid, 0), TAU[p] * rail[n] == 1)
-                got = leg_mast(spot, d, ends[(bi, n, p)], rules, running=running, spurs=spurs)
+                got = leg_mast(spot, d, ends[(bi, n, p)], rules, running)
                 if got is not None:
                     out.append(got[0])
                     order[(bi, n, p)] = got[1]
-    out = signalled(bands, out, drawn.joined)
     letter_masts(out, order)
     for m in out:
         if m["heads"] == 1 and facing_on_route(bands[m["band"]][1], m["node"], m["leg"], rules.cp_of, rules.long_cm):
@@ -201,21 +217,22 @@ def rail_of(drawn: Drawn, bi: int) -> Mapping[str, int]:
     return drawn.rails[bi]
 
 
-def leg_mast(spot: LegSpot, d: Mapping[str, Any], hit: TrackEnd, rules: Rules, *, running: set[str],
-             spurs: set[str]) -> tuple[HomeMast, LetterOrder] | None:
+def leg_mast(spot: LegSpot, d: Mapping[str, Any], hit: TrackEnd, rules: Rules,
+             running: set[str]) -> tuple[HomeMast, LetterOrder] | None:
     """The home mast at switch leg `spot` (switch node `d`, the track `hit` leaving it) with its letter order, or None
-    where the rule puts none. `running` and `spurs`: running_tracks' and signalled_spurs' names."""
+    where the rule puts none. `running`: running_names'."""
     t, (kind, far) = hit
     number, p = switch_number(d["label"]), spot.leg
     cp = rules.cp_of.get(number)
-    if t["name"] in spurs:
+    if (t["name"], number) in rules.given.no_home:
+        return None
+    if t["name"] in rules.given.exit_dwarfs:
         return _home_mast(spot, cp or "", number, 1, track=t["name"]), letter_order(t, 0, p)
     if cp is None:
         return None
     loop = t["loop"] and (kind, far) == ("sw", number)          # comes back to this switch
     inside = kind == "sw" and far is not None and rules.cp_of.get(far) == cp and not loop
-    short = t["cm"] <= rules.long_cm
-    if (kind == "bumper" and short) or (inside and (short or frozenset((number, far)) in rules.no_train)):
+    if (kind == "bumper" or inside) and not holds_train(t, rules):
         return None
     if t["loop"] and p not in LOOP_HALF:
         raise SchematicError(f"Switch {number}: balloon loop {t['name']} leaves from leg {p}; a loop's halves leave "
@@ -232,7 +249,7 @@ def leg_mast(spot: LegSpot, d: Mapping[str, Any], hit: TrackEnd, rules: Rules, *
             raise SchematicError(f"double crossover {number}: no corner block given for leg {p}")
     mast = _home_mast(spot, cp, number, 2 if p == "A" or d["kind"] == "dx" else 1,
                       track=half_name(t["name"], half or split_half or None), half=half, protects=corner,
-                      running=t["main"] or inside or t["name"] in running)
+                      running=t["main"] or t["name"] in running)
     return mast, letter_order(t, half, p)
 
 
@@ -244,17 +261,6 @@ def _home_mast(spot: LegSpot, cp: str, switch: str, heads: int, *, track: str, h
     return HomeMast(level=spot.level, cp=cp, switch=switch, number=int(switch) + 1, letter=letter, dir=way,
                     protects=protects, heads=heads, row=spot.row, track=track, band=spot.band, half=half,
                     node=spot.node, leg=spot.leg, strand=spot.strand, running=running)
-
-
-def signalled(bands: Bands, masts: list[HomeMast], joined: Joined) -> list[HomeMast]:
-    """The masts of `masts` that govern a route to another signal (mast_routes.reaches_signal), asked again until none
-    is left out: a mast kept only by a mast that is left out reaches no signal either."""
-    while True:
-        posts = mast_legs(masts)
-        kept = [m for m in masts if reaches_signal(bands, (m["band"], m["node"], m["leg"]), posts, joined)]
-        if len(kept) == len(masts):
-            return masts
-        masts = kept
 
 
 def mast_legs(masts: Iterable[HomeMast]) -> dict[int, set[Leg]]:
