@@ -17,7 +17,7 @@ import ops_router
 from ops_data import (
     ALL, ANY, MATCH, QUICK_SERVICE, DISABLE_LOAD_CHANGE, REQUIRES_CABOOSE, REQUIRES_FRED, TRAINS, ROUTES, ANY_DAY, GENERATE,
     GENERATE_ANY_SPUR, EXCLUDE_ROUTES, EXCLUDE_TRAINS, ADD_CABOOSE, REMOVE_CABOOSE, CHANGE_ENGINES, REMOVE_ENGINES,
-    Car, Location, Railroad, ScheduleItem, Stop, Track, Train, built_year, directions, split_name,
+    TYPE_AND_LOAD, Car, Location, Railroad, ScheduleItem, Stop, Track, Train, built_year, directions, split_name,
 )
 
 PASS, FAIL, NOT_CHECKED = "pass", "fail", "not_checked"
@@ -472,7 +472,10 @@ class Gates:
         out.append(gate("E2", car.type in location.types, f"{location.name}: type {car.type}"))
         out.append(gate("E3", car.type in location.types and car.type in track.types,
                         f"{track.name}: type {car.type}"))
-        out.append(gate("E4", track.accepts_road(car.road), f"{track.name} {track.road_option}: road {car.road}"))
+        load_type = self._load_type(car)
+        by_type = f", load type {load_type}" if any(TYPE_AND_LOAD in r for r in track.roads) else ""
+        out.append(gate("E4", track.accepts_road(car.road, load_type),
+                        f"{track.name} {track.road_option}: road {car.road}{by_type}"))
         length = rr.car_length(car)
         out.append(gate("E5", length is not None, f"length {car.length}"))
         fd_name = rr.locations[car.fd_id].name if car.fd_id in rr.locations else "none"
@@ -508,12 +511,14 @@ class Gates:
         if building and track.load_options & QUICK_SERVICE and rr.option("buildOptions", "onTime"):
             return self._open("E9", f"{room}; quick service may free room after earlier pulls")
         # In aggressive mode a car the building train pulls off the track gives back its length at once
-        # (Track.addPickupRS), so room can open during the build.
-        if building and rr.option("buildOptions", "aggressive"):
+        # (Track.addPickupRS), so room can open during the build. From 5.18 checkQuickServiceTrack counts those pulls
+        # in every mode, if the train makes them at or before this stop (Train.checkPullTiming).
+        any_mode = (rr.jmri_version or (0, 0)) >= (5, 18)
+        if building and (any_mode or rr.option("buildOptions", "aggressive")):
             staying = [c for c in rr.rolling_stock_on(track)[0] if not c.destination_id and c.id != car.id]
             freed = sum(rr.car_length(c) or 0 for c in staying)
             if staying and used + reserved - freed + need <= track.length and setouts + need <= track.length:
-                return self._open("E9", f"{room}; aggressive mode: room opens if the build pulls "
+                return self._open("E9", f"{room}; {'JMRI 5.18' if any_mode else 'aggressive mode'}: room opens if the build pulls "
                                                      f"some of the {len(staying)} cars on the track first")
         return self._gate("E9", FAIL, f"track is full: {room}")
 

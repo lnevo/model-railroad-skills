@@ -2,7 +2,7 @@
 
 The report is the builder's own account of a build, so it beats anything worked out
 by reading the files. This module only reads it. Every line is matched against the message
-templates JMRI 5.16 prints (ops_report_messages), the matches are folded into one
+templates JMRI 5.16 to 5.19 print (ops_report_messages), the matches are folded into one
 record per car, one per route stop and a verdict for the train, and each refusal is
 tagged with the gate id from build-order.md where the wording decides it. A line that
 matches no template is returned under unparsed rather than guessed at.
@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ops_gates import GATES
-from ops_report_messages import STATUS, TEMPLATES, TRAINS
+from ops_report_messages import REWORDED, STATUS, TEMPLATES, TRAINS
 
 PREFIX = re.compile(r"^([1357])- ?(.*)$")
 MAX_WRAP = 8  # pieces one wrapped line may span
@@ -280,11 +280,11 @@ class Line:
 class Matcher:
     """Templates compiled once, indexed by first word, most literal text first."""
 
-    def __init__(self, templates: dict[str, str] = LINE_TEMPLATES):
+    def __init__(self, templates: dict[str, str] = LINE_TEMPLATES, reworded: dict[str, str] | None = None):
         self.by_word: dict[str, list[tuple[int, str, re.Pattern]]] = {}
         self.anywhere: list[tuple[int, str, re.Pattern]] = []
         self.open_ended = {k for k, v in templates.items() if re.search(r"\{\d+\}\s*$", v)}
-        for key, template in templates.items():
+        for key, template in [*templates.items(), *(reworded or {}).items()]:
             norm = template.strip()  # Spacing is exact: an empty argument leaves a double space in the line.
             if not norm:
                 continue
@@ -322,7 +322,7 @@ class Matcher:
         return None
 
 
-MATCHER = Matcher()
+MATCHER = Matcher(reworded=REWORDED)
 STATUS_MATCHER = Matcher(STATUS_TEMPLATES)
 
 

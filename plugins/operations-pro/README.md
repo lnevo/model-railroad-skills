@@ -2,7 +2,7 @@
 
 Build, change, run and understand a JMRI OperationsPro railroad with an AI agent, without teaching it OperationsPro first. The skill carries the rules the program applies, and the tools do the work at the level of the railroad rather than one field at a time, with a change plan you see before anything is written.
 
-**Status: in development.** 85 actions and 22 tools. It can set up a railroad from nothing, audit one, change the files with JMRI exited, run trains in a running JMRI, and explain what the builder did and why. Rules are written for JMRI 5.16.
+**Status: in development.** 85 actions and 22 tools. It can set up a railroad from nothing, audit one, change the files with JMRI exited, run trains in a running JMRI, and explain what the builder did and why. Rules are written for JMRI 5.16 and 5.18.
 
 ## Install
 
@@ -191,7 +191,7 @@ The builder makes random choices, so two identical builds can differ. The build 
 - JMRI's JSON server doesn't cover schedules, Operations routes, loads or divisions, so those are changed through the files.
 - A train's own build or terminate script runs as usual, and can still open a window or hang. So can an automation step with a message, a Message Yes or No step or a print step: JMRI shows a modal window and the run waits there. `add_automation` and `update_automation` refuse those unless `allow_dialogs` is set, and warn about train scripts, wait steps and steps that start an outside program.
 - `ops_explain_build` reads a file, so for a JMRI on another computer copy the report or paste its text. `ops_live_report` fetches only the end of it.
-- Rules and report wording come from the JMRI 5.16 source. Other versions may differ; a line the reader does not recognise is listed as unparsed rather than guessed at.
+- Rules come from the JMRI 5.16 source, with the 5.18 changes that alter an answer: reworded build reports, a track's road list by load type, and room opened by the building train's own pulls in every mode. That last one follows the JMRI version that last wrote the locations file. Other versions may differ; a line the reader does not recognise is listed as unparsed rather than guessed at.
 
 ## Use and test
 

@@ -428,5 +428,17 @@ class ManualLines(Review):
         self.assertEqual(self.gate(out, "B17")["status"], "fail")
 
 
+class RoadAndLoadType(unittest.TestCase):
+    """Track.isRoadNameAndLoadTypeAccepted, JMRI 5.18: a road list entry can name one load type."""
+
+    def test_an_entry_for_empties_refuses_the_load(self):
+        for option, load_type, answer in (("Include", "Empty", True), ("Include", "Load", False), ("Include", None, True),
+                                          ("Exclude", "Empty", False), ("Exclude", "Load", True), ("Exclude", None, True)):
+            track = ops_data.Track(id="1s1", name="Spur", type="Spur", location_id="1", road_option=option, roads=["CSX & Empty"])
+            self.assertEqual(track.accepts_road("CSX", load_type), answer, (option, load_type))
+        self.assertFalse(ops_data.Track(id="1s1", name="Spur", type="Spur", location_id="1", road_option="Include",
+                                        roads=["CSX & Empty"]).accepts_road("NS", "Empty"))
+
+
 if __name__ == "__main__":
     unittest.main()

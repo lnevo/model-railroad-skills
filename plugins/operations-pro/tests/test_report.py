@@ -80,6 +80,24 @@ class EveryReport(unittest.TestCase):
         self.assertTrue(stops[4]["terminates"])
 
 
+class NewerWording(unittest.TestCase):
+    """Lines JMRI 5.18 reworded give the same fields as the 5.16 lines."""
+
+    def test_both_wordings_read_alike(self):
+        pairs = {
+            "buildCarAssignedDest": ("Car (AB 1) assigned to train, destination (Ashby, Spur)", " route id 4r2"),
+            "buildCarOnAlternateTrack": ("Car (AB 1) departing alternate yard (Ashby, Yard)", " destination (Carrow, Mill)"),
+            "buildStagingTrackRoad": ("Staging track (East, 1) does not accept road (AB)", " load type(Empty)"),
+        }
+        for key, (old, added) in pairs.items():
+            before, after = ops_report.MATCHER.match(old), ops_report.MATCHER.match(old + added)
+            self.assertEqual((before[0], after[0]), (key, key))
+            self.assertEqual(after[1][:len(before[1])], before[1])
+        old = ops_report.MATCHER.match("Locomotive change at (Ashby), departs with 1 loco(s), model (GP38) road (AB)")
+        new = ops_report.MATCHER.match("Locomotive change at (Ashby) route location 4r2, departs with 1 loco(s), model (GP38) road (AB)")
+        self.assertEqual(new[1][:4], old[1])
+
+
 class FailedBuild(unittest.TestCase):
     def test_cause_and_gate(self):
         result = explained("X99")

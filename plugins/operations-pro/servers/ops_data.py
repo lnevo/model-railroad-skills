@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field, replace
-from functools import lru_cache
+from functools import cached_property, lru_cache
 from pathlib import Path
 
 REQUIRED = ("OperationsLocationRoster.xml", "OperationsRouteRoster.xml",
@@ -258,8 +258,11 @@ class Track:
     def modifies_loads(self) -> bool:
         return bool(self.load_options & (SWAP_DEFAULT | EMPTY_CUSTOM | EMPTY_DEFAULT)) or self.generates_loads
 
-    def accepts_road(self, road: str) -> bool:
-        return _accepts(self.road_option, self.roads, road)
+    def accepts_road(self, road: str, load_type: str | None = None) -> bool:
+        """Track.isRoadNameAndLoadTypeAccepted (JMRI 5.18): an entry can be a road, or a road for Load or Empty cars only.
+        With no load type, whether the track takes the road for either (isRoadNameAccepted)."""
+        kinds = LOAD_TYPES if load_type is None else (load_type,)
+        return any(_accepts(self.road_option, self.roads, road, f"{road}{TYPE_AND_LOAD}{kind}") for kind in kinds)
 
     def accepts_load(self, load: str, car_type: str) -> bool:
         return _accepts(self.load_option, self.loads, load, f"{car_type}{TYPE_AND_LOAD}{load}")
@@ -622,6 +625,15 @@ class Railroad:
         road = operations.find("railRoad")
         self.name = road.get("name", "") if road is not None else ""
         self.setup = {child.tag: dict(child.attrib) for child in operations}
+
+    @cached_property
+    def jmri_version(self) -> tuple[int, int] | None:
+        """The JMRI release that last wrote the locations file, from its "Written by JMRI version" comment; None when
+        the file does not say, and the rules then are the 5.16 ones."""
+        path = Path(self.directory) / "OperationsLocationRoster.xml"
+        head = path.read_text(encoding="utf-8", errors="replace")[:2000] if path.is_file() else ""
+        found = re.search(r"Written by JMRI version (\d+)\.(\d+)", head)
+        return (int(found[1]), int(found[2])) if found else None
 
     def option(self, group: str, name: str, default: bool = False) -> bool:
         value = self.setup.get(group, {}).get(name)

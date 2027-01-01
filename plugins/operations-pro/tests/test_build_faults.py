@@ -285,10 +285,11 @@ class Output(unittest.TestCase):
 
 class LogLines(unittest.TestCase):
     def test_the_overflow_line_is_counted_not_listed(self):
-        lines = ["2026 ERROR - Schedule missing for car (AB 1) to spur (Ashby, Off Spot) [main]", "2026 ERROR - Real"]
+        lines = ["2026 ERROR - Schedule missing for car (AB 1) to spur (Ashby, Off Spot) [main]",
+                 "2026 ERROR - Schedule 9c1 missing for car (AB 1) to spur (Ashby, Off Spot) [main]", "2026 ERROR - Real"]
         errors, notes = ops_jmri.split_log(lines)
         self.assertEqual(errors, ["2026 ERROR - Real"])
-        self.assertEqual(notes[0]["count"], 1)
+        self.assertEqual(notes[0]["count"], 2)
         self.assertIn("alternate", notes[0]["means"])
 
 

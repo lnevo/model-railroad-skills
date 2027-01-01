@@ -175,6 +175,36 @@ class Names(Case):
         self.assertEqual(filters, ["Flat & Bulkhead & Timber"])
 
 
+class BuildMode(Case):
+    """Normal, Aggressive and On Time are one choice in JMRI, saved as two settings."""
+
+    def options(self, **values):
+        path = self.ops / SETUP
+        tree = ET.parse(path)
+        node = tree.getroot().find(".//buildOptions")
+        node.attrib.update(values)
+        tree.write(path, encoding="utf-8", xml_declaration=True)
+
+    def set(self, name, value):
+        self.apply({"action": "set_option", "group": "buildOptions", "name": name, "value": value}, accept=True)
+        node = self.element(SETUP, "buildOptions")
+        return node.get("aggressive"), node.get("onTime")
+
+    def test_on_time_brings_aggressive_and_normal_clears_both(self):
+        self.options(aggressive="false", onTime="false")
+        self.assertEqual(self.set("onTime", True), ("true", "true"))
+        self.assertEqual(self.set("aggressive", False), ("false", "false"))
+        self.assertEqual(self.set("aggressive", True), ("true", "false"))
+
+    def test_dwell_time_can_be_set_when_on_time_is_on_and_jmri_left_it_out(self):
+        action = {"action": "set_option", "group": "buildOptions", "name": "dwellTime", "value": 45}
+        self.options(aggressive="false", onTime="false")
+        self.refused(action, says="No setting buildOptions.dwellTime")
+        self.set("onTime", True)
+        self.apply(action, accept=True)
+        self.assertEqual(self.element(SETUP, "buildOptions").get("dwellTime"), "45")
+
+
 class RouteStops(Case):
     """F4: a new stop gets the route window's defaults."""
 
