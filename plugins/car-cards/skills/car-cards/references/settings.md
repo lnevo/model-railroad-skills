@@ -11,6 +11,18 @@
 | `logo` | `""` | A PNG in the card folder, e.g. `"logo.png"`. It prints at the top left of every card, 0.56 in wide. Use a square image. Blank, or a file that is missing, prints `short_name` there instead. |
 | `form` | `"Form CC-1    Rev A"` | The small line at the foot of every card. Put your own form number and revision here. |
 
+## icons
+
+The small pictures beside the three lines of a car, locomotive or train card. Waybills have none.
+
+| Key | Default | What it changes |
+|-----|---------|-----------------|
+| `road_name` | `""` | A PNG in the card folder, e.g. `"icons/road.png"`, for the road name line. |
+| `road_number` | `""` | The same for the road number line. |
+| `description` | `""` | The same for the description line. |
+
+Blank keeps the plugin's icon. Use a square image; it prints 0.15 in wide. The file goes into the sheet at its full size, so keep it small: 96 pixels is enough. An icon that is named but not there stops the command.
+
 ## sheet
 
 | Key | Default | What it changes |

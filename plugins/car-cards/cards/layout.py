@@ -22,9 +22,11 @@ from .config import Config
 from .paths import Paths
 
 ICON_DIR = Path(__file__).resolve().parent / "assets" / "icons"
-ICON_ROAD_NAME = ICON_DIR / "railroad.png"  # tracks in a circle
-ICON_ROAD_NUM = ICON_DIR / "number.png"     # # in a circle
-ICON_DESC = ICON_DIR / "pencil.png"         # pencil in a circle
+ICONS = {
+    "road_name": ICON_DIR / "railroad.png",   # tracks in a circle
+    "road_number": ICON_DIR / "number.png",   # # in a circle
+    "description": ICON_DIR / "pencil.png",   # pencil in a circle
+}
 
 
 @dataclass
@@ -574,6 +576,14 @@ def inset_box(cell, box_w: int):
 
 # ---- the card
 
+def field_icon(name: str, cfg: Config) -> Path:
+    """The icon beside a field (a key of ICONS): the railroad's own, else the plugin's."""
+    own = cfg.icons.get(name)
+    if own is not None and not own.is_file():
+        raise SystemExit(f"cards.toml: icons.{name}: there is no file {own}")
+    return own or ICONS[name]
+
+
 def work_orders(cell, heading, orders: tuple[str, ...]) -> None:
     """A train card's WORK ORDERS heading, its orders, then ruled lines to write on (at least one)."""
     text(heading.add_run(), "WORK ORDERS", bold=True, size=6, color=LABEL_CLR)
@@ -653,9 +663,9 @@ def build_card(cell, card: Card, idx: int, spec: SheetSpec, cfg: Config) -> None
     grid(data, [icon_w, label_w, value_w])
     borders(data, outer=INNER_BORDER, inner_h=INNER_BORDER, inner_v=0, color=DIVIDER_CLR)
 
-    fields = [("ROAD NAME:", card.road_name, ICON_ROAD_NAME, False),
-              ("ROAD NUMBER:", card.road_number, ICON_ROAD_NUM, False),
-              ("DESCRIPTION:", card.description, ICON_DESC, True)]
+    fields = [("ROAD NAME:", card.road_name, field_icon("road_name", cfg), False),
+              ("ROAD NUMBER:", card.road_number, field_icon("road_number", cfg), False),
+              ("DESCRIPTION:", card.description, field_icon("description", cfg), True)]
     for ri, (label, value, icon_path, is_desc) in enumerate(fields):
         c_icon, c_lbl, c_val = data.rows[ri].cells
         width(c_icon, icon_w)
