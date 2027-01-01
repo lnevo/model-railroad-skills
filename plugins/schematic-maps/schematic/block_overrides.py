@@ -2,7 +2,8 @@
 drawing they name.
 
 An Overrides holds the rows of one hand list and the list's name, for messages. A row names a track by its end
-switches, lower number first (plan_tracks.track_key), so it follows its track into a new export of the plan:
+switches, lower number first, or a track up a helix by its switch and the helix's tag (plan_tracks.track_key), so it
+follows its track into a new export of the plan:
 - TrackGift: a track between two switches, or its piece at one of them (`end`), is part of the OS block `block`, which
   must be the one at that end (at either end for a whole track). A piece at one end gives its length `cm` and the rest
   stays a block of its own; pieces at both ends share the track evenly. `inside` keeps a piece inside its OS block
@@ -117,7 +118,7 @@ def mast_exceptions(found: Sequence[Track], levels: Levels, overrides: Overrides
 
     def left_out(r: MastRow) -> None:
         t = _track_of(r, found)
-        if not r.end or r.end not in r.switches:
+        if ("sw", r.end) not in t["ends"]:
             raise SchematicError(f"end {r.end or 'blank'} is neither end switch of {t['name']}")
         no_home.add((t["name"], r.end))
 
@@ -148,7 +149,7 @@ def resolve(bands: Bands, found: Sequence[Track], levels: Levels, overrides: Ove
 
     def track(r: TrackGift) -> None:
         t = _track_of(r, found)
-        if r.end and r.end not in r.switches:
+        if r.end and ("sw", r.end) not in t["ends"]:
             raise SchematicError(f"end {r.end} is neither end switch of {t['name']}")
         got = out.tracks.setdefault(entry_key(t), {})
         if r.end in got or "" in got or (got and not r.end):

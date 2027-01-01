@@ -72,6 +72,12 @@ class Placing(unittest.TestCase):
         self.assertEqual({leg: k for leg, k in masts(drawn, given).values() if leg != "1A"},
                          {"1C": "one-searchlight", "3C": "one-searchlight"})
 
+    def test_a_switch_outside_an_interlocking_joins_no_two_inside(self):
+        drawn = made([("W", "1A", "9A", 130.0), ("E", "9B", "3A", 130.0), ("S", "9C", "Q", 20.0),
+                      ("Siding", "1C", "3C", 270.0)], main="WE")
+        got = dict(masts(drawn, Rules({"1": "CP", "3": "CP"}, 150.0)).values())
+        self.assertEqual((got["1C"], got["3C"]), ("one-searchlight", "one-searchlight"))
+
     def test_a_mast_whose_routes_reach_no_signal_is_placed_unless_the_owner_leaves_it_out(self):
         tracks = [("W", "X", "1A", 200.0), ("S", "1B", "P", 20.0), ("T", "1C", "Q", 20.0)]
         rules = Rules({"1": "CP"}, 150.0)
@@ -119,6 +125,10 @@ class Exceptions(unittest.TestCase):
         self.assertEqual(got, MastExceptions(frozenset("S"), frozenset({("W", "1")}), frozenset("T")))
 
     def test_a_row_that_does_not_fit_stops(self):
+        helix = made([("Up", "X", "1A", 200.0)], ends={"X": "helix"})
+        with self.assertRaisesRegex(SchematicError, "end H is neither end switch of Up"):
+            mast_exceptions(helix.found, helix.levels,
+                            Overrides("list.csv", no_home=[MastRow(2, 1, ("1", "H"), end="H")]))
         for message, rows in (
                 ("no track runs Switch 1 to Switch 9", dict(running=[MastRow(2, 1, ("1", "9"))])),
                 ("end blank is neither end switch of W", dict(no_home=[MastRow(2, 1, ("1", "3"))])),

@@ -81,10 +81,10 @@ class ExampleTracks(unittest.TestCase):
 
 class Ends(unittest.TestCase):
     def test_a_track_that_runs_off_the_drawing_does_not_end_at_a_bumper(self):
-        for sub, want in (("open", ("open", None)), ("bumper", ("bumper", None)), ("link", ("bumper", None))):
+        for sub, want in (("open", "open"), ("cut", "open"), ("bumper", "bumper"), ("link", "bumper")):
             with self.subTest(sub=sub):
                 band = dict(nodes={"E": dict(kind="end", sub=sub)}, strands={})
-                self.assertEqual(plan_tracks.end_ref([("Yard", band, {})], {}, 0, "E", {}, {}), want)
+                self.assertEqual(plan_tracks.end_ref([("Yard", band, {})], {}, 0, "E", {}, {}), (want, None))
 
 
 class Names(unittest.TestCase):
@@ -102,7 +102,7 @@ class Names(unittest.TestCase):
         self.assertEqual([t["name"] for t in found],
                          ["Track 9-15 2", "Track 9-15 1", "Track 13 Spur", "Track 7 Loop", "Track 21-H1"])
         self.assertEqual([plan_tracks.track_key(t) for t in found],
-                         [("9", "15"), ("9", "15"), ("13", ""), ("7", "7"), None])
+                         [("9", "15"), ("9", "15"), ("13", ""), ("7", "7"), ("21", "H1")])
 
     def test_a_track_with_no_switch_stops(self):
         with self.assertRaisesRegex(SchematicError, r"a track \(Track e1\) has no switch at either end"):
@@ -116,10 +116,12 @@ class FindTrack(unittest.TestCase):
         sw, bump = (lambda n: ("sw", n)), ("bumper", None)
         found = [dict(name=name, ends=ends, plan_ends=plan_ends, trial=["Track e1"]) for name, ends, plan_ends in (
             ("Two", (sw("17"), sw("11")), ("17B", "11C")), ("One", (sw("11"), sw("17")), ("11B", "17C")),
-            ("Spur", (bump, sw("11")), ("end", "11A")), ("Loop", (sw("7"), sw("7")), ("7B", "7C")))]
+            ("Spur", (bump, sw("11")), ("end", "11A")), ("Up", (("helix", "H1"), sw("17")), ("helix", "17A")),
+            ("Loop", (sw("7"), sw("7")), ("7B", "7C")))]
         find = plan_tracks.find_track
         self.assertEqual([find(found, ("11", "17"), 2)["name"], find(found, ("11", ""))["name"],
-                          find(found, ("7", "7"))["name"]], ["Two", "Spur", "Loop"])
+                          find(found, ("7", "7"))["name"], find(found, ("17", "H1"))["name"]],
+                         ["Two", "Spur", "Loop", "Up"])
         for key, parallel, message in (
                 (("11", "17"), None, r"2 tracks run Switch 11 to Switch 17 \(One, Two\): give parallel"),
                 (("11", "17"), 3, "parallel 3 of Switch 11 to Switch 17, but 2 tracks run there"),

@@ -99,11 +99,12 @@ def holds_train(t: Track, rules: Rules) -> bool:
 
 def interlockings(found: Sequence[Track], rules: Rules) -> dict[str, tuple[str, str]]:
     """{switch number: its interlocking}, the owner's (`rules.cp_of`) split at each track that holds a train: the
-    owner's name and the lowest of the switches the shorter tracks join it to."""
+    owner's name and the lowest of its switches that shorter tracks inside it join to that one."""
     near: defaultdict[str, set[str]] = defaultdict(set)
     for t in found:
         ends = [v for k, v in t["ends"] if k == "sw" and v is not None]
-        if len(ends) == 2 and not holds_train(t, rules):
+        if (len(ends) == 2 and rules.cp_of.get(ends[0]) == rules.cp_of.get(ends[1])
+                and not holds_train(t, rules)):
             near[ends[0]].add(ends[1])
             near[ends[1]].add(ends[0])
     out: dict[str, tuple[str, str]] = {}
@@ -112,7 +113,7 @@ def interlockings(found: Sequence[Track], rules: Rules) -> dict[str, tuple[str, 
         while todo:
             todo += (new := near[todo.pop()] - group)
             group |= new
-        for s in group & rules.cp_of.keys():
+        for s in group:
             out.setdefault(s, (rules.cp_of[s], first))
     return out
 

@@ -121,7 +121,8 @@ def beyond_connector(bands: Bands, joined: Joined, bi: int, node: str) -> tuple[
 
 def end_ref(bands: Bands, joined: Joined, bi: int, node: str, helix_tag: Mapping[int, str], levels: Levels) -> End:
     """What a track ends at: ("sw", number), ("helix", its level's tag in `helix_tag`), ("open", None) where
-    it runs off the drawing, or ("bumper", None). A connector to another band is followed to the switch beyond it."""
+    it goes on past the drawing or past what was read, or ("bumper", None). A connector to another band is followed to
+    the switch beyond it."""
     d = bands[bi][1]["nodes"][node]
     if d["kind"] in JUNCTION:
         return ("sw", switch_number(d.get("label") or node))
@@ -133,7 +134,7 @@ def end_ref(bands: Bands, joined: Joined, bi: int, node: str, helix_tag: Mapping
         return ("helix", helix_tag[level])
     if (far := beyond_connector(bands, joined, bi, node)) is not None:
         return end_ref(bands, joined, far[0], far[1][0], helix_tag, levels)
-    return ("open" if d.get("sub") == "open" else "bumper", None)
+    return ("open" if d.get("sub") in ("open", "cut") else "bumper", None)
 
 
 def end_label(bands: Bands, joined: Joined, bi: int, node: str) -> str:
@@ -241,13 +242,12 @@ def track_names(found: Sequence[Track]) -> None:
 
 
 def track_key(t: Track) -> tuple[str, str] | None:
-    """The end switches of a track entry, lower number first: (a, b) between two switches, (n, n) for a balloon loop
-    and (n, "") for a spur. None for a track up a helix or with no switch at either end. A hand list that names a
-    track by this key follows a renumbered switch, where a generated name would have to be typed again."""
-    if any(k == "helix" for k, _ in t["ends"]):
-        return None
+    """The end switches of a track entry, lower number first: (a, b) between two switches, (n, n) for a balloon loop,
+    (n, "") for a spur, and (n, the helix's tag) for a track up a helix. None with no switch at either end. A hand list
+    that names a track by this key follows a renumbered switch, where a generated name would have to be typed again."""
     sw = sorted((str(v) for k, v in t["ends"] if k == "sw"), key=number_order)
-    return (sw[0], sw[1] if len(sw) == 2 else "") if sw else None
+    helix = [str(v) for k, v in t["ends"] if k == "helix"]
+    return (sw[0], [*sw[1:], *helix, ""][0]) if sw else None
 
 
 def by_leg(found: Sequence[Track]) -> dict[LegKey, Track]:
@@ -267,7 +267,8 @@ def find_track(found: Sequence[Track], key: tuple[str, str], parallel: int | Non
     same = [t for t in found if track_key(t) == key]
     if len(same) > 1:
         same.sort(key=plan_order)
-    ends = f"Switch {key[0]}" + (f" to Switch {key[1]}" if key[1] else " spur")
+    far = f" to {'Switch' if key[1][0].isdigit() else 'helix'} {key[1]}" if key[1] else " spur"
+    ends = f"Switch {key[0]}{far}"
     names = ", ".join(t["name"] for t in same)
     if not same:
         near = sorted({t["name"] for t in found if (set(key) - {""}) & set(track_key(t) or ())})
