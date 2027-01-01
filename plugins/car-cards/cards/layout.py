@@ -59,6 +59,14 @@ class SheetSpec:
 PRINT_DPI = 600  # more pixels than this only make the file bigger
 
 
+def add_picture(p, image, **size) -> None:
+    """Put a picture in a paragraph with no margin around it. python-docx leaves the margins out: Word
+    then uses none, but LibreOffice adds 1/8 inch and cuts the picture off at its cell's right edge."""
+    inline = p.add_run().add_picture(image, **size)._inline
+    for side in ("distT", "distB", "distL", "distR"):
+        inline.set(side, "0")
+
+
 def print_size(path, width_in: float):
     """The picture as a PNG stream no wider than the print needs (width_in at PRINT_DPI). Full phone
     photos would make a sheet of nine 30 MB; this keeps it to a few MB with no visible loss."""
@@ -617,7 +625,7 @@ def build_card(cell, card: Card, idx: int, spec: SheetSpec, cfg: Config) -> None
     p = h_logo.paragraphs[0]
     para(p, align=WD_ALIGN_PARAGRAPH.LEFT)
     if cfg.logo is not None and Path(cfg.logo).is_file():
-        p.add_run().add_picture(print_size(cfg.logo, LOGO_W_IN), width=Inches(LOGO_W_IN))
+        add_picture(p, print_size(cfg.logo, LOGO_W_IN), width=Inches(LOGO_W_IN))
     elif cfg.short_name:  # no logo: the short name keeps the card's railroad on it
         text(p.add_run(), cfg.short_name, size=9 if len(cfg.short_name) <= 4 else 7, bold=True)
 
@@ -645,9 +653,9 @@ def build_card(cell, card: Card, idx: int, spec: SheetSpec, cfg: Config) -> None
         with Image.open(card.image) as im:
             tall = PICTURE_W_IN * im.height / im.width > max_h_in
         if tall:
-            p.add_run().add_picture(print_size(card.image, PICTURE_W_IN), height=Inches(max_h_in))
+            add_picture(p, print_size(card.image, PICTURE_W_IN), height=Inches(max_h_in))
         else:
-            p.add_run().add_picture(print_size(card.image, PICTURE_W_IN), width=Inches(PICTURE_W_IN))
+            add_picture(p, print_size(card.image, PICTURE_W_IN), width=Inches(PICTURE_W_IN))
     else:
         text(p.add_run(), "NO PHOTO", size=7, color=(140, 140, 140))
     tighten_cell(c_img)
@@ -680,7 +688,7 @@ def build_card(cell, card: Card, idx: int, spec: SheetSpec, cfg: Config) -> None
 
         p = c_icon.paragraphs[0]
         para(p, align=WD_ALIGN_PARAGRAPH.CENTER, after=1.5)
-        p.add_run().add_picture(str(icon_path), width=Inches(ICON_W_IN))
+        add_picture(p, str(icon_path), width=Inches(ICON_W_IN))
 
         p = c_lbl.paragraphs[0]
         para(p, align=WD_ALIGN_PARAGRAPH.LEFT)
