@@ -1,6 +1,6 @@
 ---
 name: jmri-mqtt-layout
-description: Explains stock JMRI MQTT behaviour, covering connection settings, channel and topic prefixes and how to change them, per-type topics and payloads, which directions JMRI publishes and subscribes, retained messages, content parsers, MQTT signal masts, power and reporters. Use when someone configures an MQTT connection in JMRI, works out which topic or payload a turnout, sensor, light, mast, power or reporter uses, sees wrong state after a restart, finds retained messages replaying, gets feedback that seems false, or installs a custom parser. Mosquitto retain behaviour is included only where it affects JMRI. Not for custom bridges, gateways or device firmware.
+description: Explains stock JMRI MQTT behaviour, covering connection settings, channel and topic prefixes and how to change them, per-type topics and payloads, which directions JMRI publishes and subscribes, retained messages, content parsers, MQTT signal masts, power and reporters. Use when someone configures an MQTT connection in JMRI, works out which topic or payload a turnout, sensor, light, mast, power or reporter uses, sees wrong state after a restart, finds retained messages replaying, sees the broker connection drop while tables load, gets feedback that seems false, or installs a custom parser. Mosquitto retain behaviour is included only where it affects JMRI. Not for custom bridges, gateways or device firmware.
 ---
 
 # JMRI MQTT layout connections
@@ -134,7 +134,18 @@ Plan for replay:
 - Retained commands on send topics also reach any device when it subscribes, so a device restart can repeat the last command.
 - On shared topics a retained message from JMRI's last session restores state at the next start. For turnouts, sensors, masts and power this does not publish. Lights are the exception above.
 
-Mosquitto behaviour that affects this:
+## Connection drops while tables load
+
+JMRI up to at least 5.19.1 has a race at startup. 5.19.2 fixes it ([JMRI #16004](https://github.com/JMRI/JMRI/pull/16004)).
+
+- Cause: `MqttAdapter` keeps its subscriptions in an unlocked map. Loading tables adds to the map while retained messages arrive and `messageArrived` copies it. The copy can throw `ConcurrentModificationException`, or miss a topic and throw `No subscriber for MQTT topic`. Either one makes the MQTT client close the connection.
+- Signs: `Lost MQTT broker connection...` during the table load, then `Can't subscribe` errors, then `Succeeded to reconnect`. The exception itself is often not in the log.
+- More likely with many MQTT beans and retained messages. In one test on 5.16, 106 beans with retained messages dropped on most starts, and 1,000 beans with none retained never dropped.
+- Effect: JMRI retries every half second and then resubscribes to every topic, so retained states arrive again. Wait for `Succeeded to reconnect` before trusting states or running a startup script that needs them.
+- Fix: run a release that has the change. Do not blame the broker or clear retained messages to hide it.
+
+## Mosquitto and retained messages
+
 
 - A retained message stays until replaced or cleared. Retained data survives a broker restart only with `persistence true`.
 - Clear one topic with `mosquitto_pub -t track/turnout/x3 -r -n`.
@@ -162,4 +173,4 @@ Other samples are in `jython/MQTT/`: `SendMqttMessage.py`, `ReceiveMqttMessage.p
 - `saw unknown state` means the payload did not match. Check case and whitespace.
 - `got a message whose topic ... wasn't for me` means the bean's listener saw a topic that matches neither of its own topics.
 
-Checked against JMRI source at commit bd71f7f (2026-10-31).
+Checked against JMRI source at commit bd71f7f (2026-10-31). The MQTT code in release 5.16 is the same, apart from listener handling in the LogixNG Publish action. The startup race was read in 5.16, 5.17.5, 5.19.1 and 5.19.2.
