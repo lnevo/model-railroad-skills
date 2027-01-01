@@ -95,6 +95,10 @@ Settings that are tuning, not per-switch hints: `ladder_link_max_cm` (40) and `l
 
 `references/style.md` has the drafting style, one rule at a time, with the examples it comes from and which rules the command draws and which it does not yet (interlocking limits, date and revision). Read it when asked why the sheet looks as it does or for something it does not show. `references/cats-grid.md` is the CATS Designer's cell rules and how `schematic cats` seeds a CATS panel from the grid (track, points, blocks, labels, and with a bindings file the switch routes, block sensors and masts). `references/cats-signals.md` is where a compact CATS panel's masts go and why (what CATS draws, the spot costs, gantries). `references/le-panel.md` is how `schematic le` draws a JMRI Layout Editor panel from the same grid (turnouts, arcs, joins, names, masts by their blocks, fitting a screen; no sensors).
 
+## Main line and interlockings
+
+`schematic propose graph.json NAME proposed.json --data folder --train-cm 150` proposes `main_route` and `interlockings` from the plan. Ask the reader for the longest train, and, where the plan marks no main track, for the main line's two ends: `--ends WEST EAST`, each a switch or a track end. Show the reader the printed list, save both keys in the plan overrides, and correct them there. A key the overrides already hold is never changed. The names `Interlocking 1`, by the lowest switch, are placeholders for the reader's own. The README has the rules.
+
 ## Pitfalls
 
 - A hop in `main_route` written `[from, to, "direct"]` marks every track between the two; one written `[from, to]` takes the shortest. Through a double crossover use the shortest form unless both tracks are main.

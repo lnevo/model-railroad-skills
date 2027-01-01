@@ -22,7 +22,7 @@ from .block_layer import LOOP_HALF, half_name
 from .block_overrides import MastExceptions
 from .core import JUNCTION, TAU, SchematicError, number_order, switch_number
 from .mast_routes import facing_on_route
-from .plan_tracks import (Band, Bands, Joined, Leg, LegKey, Levels, Track, TrackEnd, by_leg, far_leg, leg_ends,
+from .plan_tracks import (Band, Bands, End, Joined, Leg, LegKey, Levels, Track, TrackEnd, by_leg, far_leg, leg_ends,
                           leg_keys, letter_order, strands_at)
 
 
@@ -35,6 +35,12 @@ class Drawn(NamedTuple):
     found: Sequence[Track]
     levels: Levels
     rails: Mapping[int, Mapping[str, int]]
+
+
+class Stretch(TypedDict):
+    """What decides whether a track parts an interlocking: its ends and its length. A Track is one."""
+    ends: tuple[End, End]
+    cm: float
 
 
 class Rules(NamedTuple):
@@ -92,12 +98,12 @@ class LegSpot(NamedTuple):
     eastward: bool
 
 
-def holds_train(t: Track, rules: Rules) -> bool:
+def holds_train(t: Stretch, rules: Rules) -> bool:
     """Whether track `t` is longer than a train, unless the owner says it holds none."""
     return t["cm"] > rules.long_cm and frozenset(v for _k, v in t["ends"]) not in rules.no_train
 
 
-def interlockings(found: Sequence[Track], rules: Rules) -> dict[str, tuple[str, str]]:
+def interlockings(found: Sequence[Stretch], rules: Rules) -> dict[str, tuple[str, str]]:
     """{switch number: its interlocking}, the owner's (`rules.cp_of`) split at each track that holds a train: the
     owner's name and the lowest of its switches that shorter tracks inside it join to that one."""
     near: defaultdict[str, set[str]] = defaultdict(set)

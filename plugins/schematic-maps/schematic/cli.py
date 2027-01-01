@@ -7,6 +7,8 @@
     python3 -m schematic anyplan PLAN.any [--report] [--parts parts.json] [--cut Z --stubs GRAPH.json ...]   the .any read directly
     python3 -m schematic panel TABLES.xml OUT.json [--numbers numbers.csv] [--lengths lengths.csv]
     python3 -m schematic signals TABLES.xml GRAPH.json NAME OUT.json --data DIR [--numbers ..] [--lengths ..]
+    python3 -m schematic propose GRAPH.json NAME OUT.json --data DIR --train-cm N [--ends WEST EAST]
+                              the main line and the interlockings, to save in the plan overrides and correct
     python3 -m schematic draw OUT.svg --data DIR GRAPH.json:NAME [GRAPH.json:NAME ...] [--no-preferences]
     python3 -m schematic detail OUT --data DIR GRAPH.json:NAME ... [--station NAME ...] [--switches N ... --name TITLE]
     python3 -m schematic cats OUT.xml --data DIR GRAPH.json:NAME ... [--band TITLE ...] [--bindings FILE.json]
@@ -23,8 +25,8 @@ import re
 import sys
 from pathlib import Path
 
-from . import (any_graph, anyplan, cats, detail, le, fingerprint, label_check, layers, like, panel_reader, pieces, plan_reader, report,
-               sheet, signal_reader)
+from . import (any_graph, anyplan, cats, detail, le, fingerprint, label_check, layers, like, panel_reader, pieces, plan_reader, propose,
+               report, sheet, signal_reader)
 from .core import SchematicError
 from .plan_reader import PlanError
 
@@ -100,6 +102,15 @@ def run(argv=None):
     p.add_argument("--numbers")
     p.add_argument("--lengths")
     p.add_argument("--panel")
+
+    p = sub.add_parser("propose", help="the main line and the interlockings, proposed from the plan")
+    p.add_argument("graph")
+    p.add_argument("name", help="stem of the plan overrides file in --data")
+    p.add_argument("out")
+    p.add_argument("--data", required=True)
+    p.add_argument("--train-cm", type=float, required=True, metavar="N", help="the longest train, in cm of the plan")
+    p.add_argument("--ends", nargs=2, metavar=("WEST", "EAST"),
+                   help="the main line's two ends, a switch or a track end each, where the plan marks no main track")
 
     for name, helptext in (("draw", "draw the sheet"), ("report", "rule checks and drawing faults"),
                            ("fingerprint", "the grid as JSON, for golden tests")):
@@ -255,6 +266,11 @@ def run(argv=None):
             print(len(res["signals"]), "masts placed", kinds, "|", len(res["unplaced"]), "problems")
             for x in res["unplaced"]:
                 print("  ", x)
+        elif a.cmd == "propose":
+            got = propose.propose(a.graph, sheet.options(a.name, a.data, preferences=False), a.train_cm, a.ends or ())
+            Path(a.out).write_text(json.dumps({"_layer": 1, "main_route": got.main_route,
+                                               "interlockings": got.interlockings}, indent=1) + "\n")
+            print("\n".join(got.log))
         elif a.cmd == "draw":
             s = build(a)
             s.write(a.out)

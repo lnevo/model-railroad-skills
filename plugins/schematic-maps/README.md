@@ -20,6 +20,7 @@ schematic pieces plan.xml [--json pieces.json] [--px-per-cm X]                ev
 schematic plan plan.any graph.json [--section +Name] [--district-map map.json] [--leave-out "Loose*"]   no export needed
 schematic anyplan plan.any [--report] [--parts parts.json] [--cut Z --stubs lower.json upper.json]   the .any read directly
 schematic signals tables.xml graph.json NAME NAME.signals.json --data DIR --numbers numbers.csv --lengths lengths.csv
+schematic propose graph.json NAME proposed.json --data DIR --train-cm N [--ends WEST EAST]   the main line and the interlockings
 schematic draw sheet.svg --data DIR graph.json:NAME
 schematic report --data DIR graph.json:NAME
 schematic fingerprint golden.json --data DIR graph.json:NAME
@@ -71,6 +72,12 @@ Solving a sheet is the slow part of every command. `SCHEMATIC_CACHE=<folder>` ke
 Results on AnyRail's 38 example layouts, with credits and every sheet: [`docs/anyrail-examples`](docs/anyrail-examples/README.md).
 
 Since 0.1.53 the solve draws the same sheets faster than 0.1.52 did: the column search prices a move from the tracks it moves, a clearance rule is tested without spreading the columns, the row search stops one sweep after its last gain and skips a leg it cannot win with, and the turnback search drops a set of runs that cannot face round its loops before trying it. A big band (100 switches or more, or 20 or more independent loops) gets a lighter search, logged as a warning: only its 3 cheapest orientations that settle are laid out, the row search tries its other starts in the first round only, and a switch tried with its other leg level re-solves only the rows next to it. Smaller bands are drawn as before.
+
+Since 0.1.80 `schematic propose` proposes the main line and the interlockings from the plan, for the owner to correct. `--train-cm` is the longest train, in centimetres of the plan.
+
+- `main_route` is the track the plan marks as main (its `--main-section`, or `main` in a `name` edit), in running order. Where the plan marks none, or marks too much, `--ends WEST EAST` names the main line's two ends, each a switch or a track end, and the route is the shortest way a train can run between them. Each switch it takes by the diverging leg counts as a train's length more, so the route stays on the main past a siding that is a little shorter. A plan that marks a siding as main gets it listed after the line it leaves; a line that touches no other is listed from the left of the plan, so check that it runs west to east.
+- `interlockings` is `{"1": "Interlocking 1", "3": "Interlocking 1"}`, a switch number and its interlocking, named by its lowest switch until the owner names it. Switches on the main within a train's length of each other, along a way a train can run, are one interlocking, with any switch between them. The line between two groups is the one the mast rules draw: a track longer than a train parts them (49 CFR 236.753). A switch off the main is in none unless it lies between two on it; add it where its signals should be part of the interlocking.
+- Save both keys in `NAME.plan_overrides.json` and correct them there. What the overrides hold is kept as it is: a second run proposes only the key that is missing, and prints the switches it would have put in an interlocking that the owner's list leaves out. A script passes the list to the mast rules as `mast_rule.Rules(cp_of=..., long_cm=...)`. Drawings read `main_route` as before and do not read `interlockings`.
 
 Since 0.1.79 a track cut by a connector between two bands is measured over both its pieces, and it has a home mast at the switch on the second band too, where the rules put one (`schematic.plan_tracks`).
 
