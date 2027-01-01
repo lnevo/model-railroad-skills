@@ -161,7 +161,7 @@ def _lines(p, lines: list[str], **style) -> None:
 
 
 def _picture(p, path: Path, width_in: float) -> None:
-    p.add_run().add_picture(layout.print_size(path, width_in), width=Inches(width_in))
+    layout.add_picture(p, layout.print_size(path, width_in), width=Inches(width_in))
 
 
 def _header(row, bill: Bill, dims: CardSize, cfg: Config) -> None:

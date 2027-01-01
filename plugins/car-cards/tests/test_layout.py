@@ -55,6 +55,8 @@ class Sheet(CardFolder):
                 h = tr.find(qn("w:trPr")).find(qn("w:trHeight"))
                 self.assertEqual((twips(h, "val"), h.get(qn("w:hRule"))), (5098, "exact"))
                 self.assertEqual(len(tr.findall(qn("w:tc"))), 3)
+            for inline in tbl.iter(qn("wp:inline")):
+                self.assertEqual([inline.get(f"dist{side}") for side in "TBLR"], ["0"] * 4)
             # no grid lines on the slots
             for edge in tbl.find(qn("w:tblPr")).find(qn("w:tblBorders")):
                 self.assertEqual(edge.get(qn("w:val")), "nil")
