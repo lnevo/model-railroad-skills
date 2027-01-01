@@ -9,6 +9,8 @@ and adds the Layout Editor panel bound to them (tables_panel). The facts are key
     "direction_breaks": [["4B", "9A"]]              the tracks that turn a train back, by the switch legs at their ends;
                                                     left out, those that leave a switch and come back to it
     "signal_system": "basic"                        an entry of signal_systems.SYSTEMS
+    "signal_logic": "jmri"                          who works a CATS panel's signals: JMRI's Signal Mast Logic, or
+                                                    with "cats" CATS, and then there is no Signal Mast Logic
     "connections": {"M2": "mqtt", "L": "lcc"}       each JMRI connection's prefix and kind (CONNECTIONS)
     "devices": {"turnouts": {"6": "M2T60"},         system names as JMRI has them, by switch number
                 "feedback": {"6": ["M2S61", "M2S62"]},  the sensor active when it is thrown, then the one when closed
@@ -23,15 +25,17 @@ mast's is its place in their order. A switch whose double crossover has a block 
 """
 from __future__ import annotations
 
+import json
 import re
 import xml.etree.ElementTree as ET
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from . import (block_layer, direction_breaks, jmri_sml, jmri_xml, le, mast_plan, mileposts, plan_tracks, propose, sheet,
+from . import (block_layer, cats_tables, direction_breaks, jmri_sml, jmri_xml, le, mast_plan, mileposts, plan_tracks, propose, sheet,
                tables_panel)
 from .cats_devices import split_system_name
+from .cats_templates import LOGICS
 from .core import SchematicError, number_order, xover_names
 from .jmri_xml import SectionKey, sub
 from .mast_rule import Drawn, Rules, home_masts, home_posts
@@ -54,6 +58,7 @@ class Facts(NamedTuple):
     """The owner's facts: `prefixes` {connection prefix: kind}, and the system names of `turnouts` and their `feedback`
     by switch number and of the occupancy `sensors` by block."""
     system: System
+    signal_logic: str
     prefixes: Mapping[str, str]
     turnouts: Mapping[str, str]
     feedback: Mapping[str, Sequence[str]]
@@ -158,6 +163,14 @@ def _object(value: Any, what: str) -> dict[str, Any]:
     return value
 
 
+def read_signal_logic(opts: Mapping[str, Any]) -> str:
+    """Who works the signals, one of cats_templates.LOGICS."""
+    logic = opts.get("signal_logic", LOGICS[0])
+    if logic not in LOGICS:
+        raise SchematicError(f"signal_logic {logic!r} is none of {', '.join(LOGICS)}")
+    return logic
+
+
 def read_facts(opts: Mapping[str, Any], plan: Plan) -> Facts:
     """The Facts of the plan overrides `opts`, checked against the plan they are for."""
     system = opts.get("signal_system", "basic")
@@ -185,7 +198,7 @@ def read_facts(opts: Mapping[str, Any], plan: Plan) -> Facts:
             raise SchematicError(f"devices feedback {number}: {names[0]!r} is given for both thrown and closed")
         if both := [n for n in names if n in got["sensors"].values()]:
             raise SchematicError(f"devices feedback {number}: {both[0]!r} is also the occupancy sensor of a block")
-    return Facts(SYSTEMS[system], prefixes, got["turnouts"], got["feedback"], got["sensors"])
+    return Facts(SYSTEMS[system], read_signal_logic(opts), prefixes, got["turnouts"], got["feedback"], got["sensors"])
 
 
 def section_of(name: Any, letter: str, prefixes: Mapping[str, str], what: str) -> SectionKey:
@@ -248,8 +261,12 @@ def _blocks(plan: Plan, facts: Facts, beans: Beans, sensors: _Sensors) -> list[E
     return names_only
 
 
-def _masts(masts: mast_plan.MastPlan, system: System, beans: Beans) -> None:
-    """The masts of `system`, those a train reads on virtual signal heads and the hidden ones without."""
+def _masts(masts: mast_plan.MastPlan, facts: Facts, beans: Beans) -> None:
+    """The masts of the signal system, those a train reads on virtual signal heads and the hidden ones without. Aspects
+    are turned off for Signal Mast Logic only: CATS shows no aspect but those its templates name."""
+    system = facts.system
+    off = {kind: made.off if facts.signal_logic == "jmri" else () for kind, made in system.masts.items()}
+
     def signal(mast: str, kind: str, comment: str) -> None:
         kind_of = system.masts[kind]
         heads = [f"IH:{mast}" + (f":{i}" if kind_of.heads > 1 else "") for i in range(1, kind_of.heads + 1)]
@@ -260,7 +277,7 @@ def _masts(masts: mast_plan.MastPlan, system: System, beans: Beans) -> None:
                               f"On {tables_panel.mast_name(mast)}"))
         name = f"IF$shsm:{system.folder}:{kind_of.name}" + "".join(f"({h})" for h in heads)
         beans.setdefault(jmri_xml.MASTS, []).append(
-            jmri_xml.mast_bean(name, tables_panel.mast_name(mast), comment, kind_of.off))
+            jmri_xml.mast_bean(name, tables_panel.mast_name(mast), comment, off[kind]))
 
     for m in masts["home"]:
         signal(m["name"], m["kind"], f"Home signal at switch {m['switch']}, {m['cp'] or 'spur'}; read {m['dir']}bound, "
@@ -272,7 +289,7 @@ def _masts(masts: mast_plan.MastPlan, system: System, beans: Beans) -> None:
     for i, v in enumerate(masts["virtual"], 1):
         beans.setdefault(jmri_xml.MASTS, []).append(jmri_xml.mast_bean(
             f"IF$vsm:{system.folder}:{hidden.name}(${i:04})", v["name"],
-            f"Hidden, at the buffer stop of {v['facing']}: a route ends here", hidden.off))
+            f"Hidden, at the buffer stop of {v['facing']}: a route ends here", off[HIDDEN]))
 
 
 def _start_actions(beans: Beans) -> list[ET.Element]:
@@ -321,7 +338,7 @@ def tables(plan: Plan, facts: Facts) -> tuple[ET.Element, list[str]]:
     sensors = _Sensors(beans, facts)
     _turnouts(plan, facts, beans, sensors)
     names_only = _blocks(plan, facts, beans, sensors)
-    _masts(plan.masts, facts.system, beans)
+    _masts(plan.masts, facts, beans)
     used = [CONNECTIONS[k][letter] for letter in TYPES for k in CONNECTIONS if k in facts.prefixes.values()]
     root = _document([*used, jmri_xml.HEADS, jmri_xml.MASTS, jmri_xml.BLOCKS, jmri_xml.LAYOUT_BLOCKS, jmri_xml.LOGICS,
                       jmri_xml.LOGIXNGS, jmri_xml.CONDITIONALNGS, jmri_xml.DIGITAL_ACTIONS], facts.system.thrown)
@@ -370,19 +387,34 @@ def summary(root: ET.Element) -> str:
             f"{root.find('LayoutEditor').get('name')!r}")
 
 
-def write(graph: str | Path, name: str, data: str | Path, out: str | Path, logic: str | Path | None = None) -> list[str]:
-    """Write the tables of a plan to `out`, with the Signal Mast Logic of `logic` when given. Returns what to tell the
-    owner."""
+def write(graph: str | Path, name: str, data: str | Path, out: str | Path, logic: str | Path | None = None,
+          cats_bindings: str | Path | None = None) -> list[str]:
+    """Write the tables of a plan to `out`, with the Signal Mast Logic of `logic` when given, and the bindings of a CATS
+    panel to the same devices to `cats_bindings` when given. Returns what to tell the owner."""
+    opts = sheet.options(name, data, preferences=False)
+    if read_signal_logic(opts) == "cats" and logic:
+        raise SchematicError("signal_logic is cats in the plan overrides, so CATS sets the signals and the tables hold no "
+                             "Signal Mast Logic: a mast has one owner. Leave out --logic, or set signal_logic to jmri")
     plan = read_plan(graph, name, data)
-    facts = read_facts(sheet.options(name, data, preferences=False), plan)
+    facts = read_facts(opts, plan)
     root, notes = tables(plan, facts)
     log = [*plan.log, *notes]
     if logic:
         if gaps := merge_logic(root, logic):
             log.append(f"no Signal Mast Logic for {', '.join(gaps)}: run JMRI's discovery again")
-    made = text(root)
-    try:
-        Path(out).write_bytes(made)
-    except OSError as exc:
-        raise SchematicError(f"{out}: cannot write the tables ({exc.strerror})") from None
-    return [*log, f"signals: {facts.system.folder}. {facts.system.limit}", f"wrote {out}: {summary(root)}"]
+    files = [(out, "tables", text(root))]
+    wrote = [f"wrote {out}: {summary(root)}"]
+    if cats_bindings:
+        given, said = cats_tables.bindings(root, plan.drawing, plan.masts, facts.system, facts.signal_logic)
+        log += said
+        files.append((cats_bindings, "CATS bindings", (json.dumps(given, indent=1) + "\n").encode()))
+        wrote.append(f"wrote {cats_bindings}: CATS bindings of " +
+                     ", ".join(f"{len(given[k])} {k}" for k in ("switches", "blocks", "masts")))
+    for path, what, made in files:
+        try:
+            Path(path).write_bytes(made)
+        except OSError as exc:
+            raise SchematicError(f"{path}: cannot write the {what} ({exc.strerror})") from None
+    by, limit = (("CATS", facts.system.cats_limit) if facts.signal_logic == "cats" else
+                 ("JMRI's Signal Mast Logic", facts.system.limit))
+    return [*log, f"signals: {facts.system.folder}, set by {by}. {limit}", *wrote]

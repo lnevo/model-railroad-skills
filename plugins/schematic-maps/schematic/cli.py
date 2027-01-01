@@ -9,7 +9,7 @@
     python3 -m schematic signals TABLES.xml GRAPH.json NAME OUT.json --data DIR [--numbers ..] [--lengths ..]
     python3 -m schematic propose GRAPH.json NAME OUT.json --data DIR --train-cm N [--ends WEST EAST]
                               the main line and the interlockings, to save in the plan overrides and correct
-    python3 -m schematic tables GRAPH.json NAME OUT.xml --data DIR [--logic STORE.xml]
+    python3 -m schematic tables GRAPH.json NAME OUT.xml --data DIR [--logic STORE.xml] [--cats-bindings OUT.json]
                               the JMRI tables and panel: blocks, turnouts, sensors, signal heads and masts
     python3 -m schematic draw OUT.svg --data DIR GRAPH.json:NAME [GRAPH.json:NAME ...] [--no-preferences]
     python3 -m schematic detail OUT --data DIR GRAPH.json:NAME ... [--station NAME ...] [--switches N ... --name TITLE]
@@ -29,6 +29,7 @@ from pathlib import Path
 
 from . import (any_graph, anyplan, cats, detail, le, fingerprint, label_check, layers, like, panel_reader, pieces, plan_reader, propose,
                report, sheet, signal_reader, tables)
+from .cats_templates import signal_templates
 from .core import SchematicError
 from .plan_reader import PlanError
 
@@ -128,7 +129,10 @@ def run(argv=None):
     p.add_argument("out")
     p.add_argument("--data", required=True)
     p.add_argument("--logic", metavar="STORE.xml",
-                   help="a file JMRI stored after discovering Signal Mast Logic: its logic is put in the tables")
+                   help="a file JMRI stored after discovering Signal Mast Logic: its logic is put in the tables "
+                        "(not when the plan overrides have signal_logic cats)")
+    p.add_argument("--cats-bindings", metavar="OUT.json",
+                   help="also write the bindings of a CATS panel to the same devices, for `cats --bindings`")
 
     for name, helptext in (("draw", "draw the sheet"), ("report", "rule checks and drawing faults"),
                            ("fingerprint", "the grid as JSON, for golden tests")):
@@ -156,7 +160,8 @@ def run(argv=None):
     p.add_argument("--band", action="append", help="draw only bands whose title starts with this (repeat; default all)")
     p.add_argument("--discipline", default="CTC", choices=cats.DISCIPLINES, help="the blocks' CATS discipline (default CTC)")
     p.add_argument("--bindings", help="JSON: switch routes, block sensors and names, masts (see the README)")
-    p.add_argument("--templates-from", help="a CATS panel whose SIGNALTEMPLATE and JMRINAME elements are copied in")
+    p.add_argument("--templates-from", help="a CATS panel whose SIGNALTEMPLATE and JMRINAME elements are copied in "
+                        "(default: the plugin's own templates)")
     p.add_argument("--cells-per-unit", type=int,
                    help="CATS cells per schematic grid unit, 1 or an even number: 2 (default) leaves a free row under "
                         "each track for its name; 1 is half the size each way, with names placed on the track, to fit "
@@ -290,7 +295,7 @@ def run(argv=None):
                                                "interlockings": got.interlockings}, indent=1) + "\n")
             print("\n".join(got.log))
         elif a.cmd == "tables":
-            _say(tables.write(a.graph, a.name, a.data, a.out, a.logic))
+            _say(tables.write(a.graph, a.name, a.data, a.out, a.logic, a.cats_bindings))
         elif a.cmd == "draw":
             s = build(a)
             s.write(a.out)
@@ -354,6 +359,8 @@ def run(argv=None):
                 raise SchematicError(f"the desk has {len(found)} fault(s), listed above; nothing written")
             if fit:
                 cats.check_fit(pnl, *fit)
+            if not a.templates_from:
+                header = signal_templates({s["template"] for s in pnl.signals.values()}, pnl.signal_logic)
             cats.write(pnl, a.out, a.discipline, header, window)
             cols, rows = cats.shown(pnl)
             print(", ".join(t for t, _, _ in bands) + ": " + cats.summary(pnl) +

@@ -3,13 +3,17 @@
 Bindings (optional, `panel(bands, bindings=...)`, the command's --bindings FILE.json) tie the panel to the
 layout's devices; every name in them must exist in the panel, or it is an error:
 
-    {"switches": {"LABEL" or "LABEL/ALIAS": {"block": "OS name", "normal": "B" or "C", "label": "shown text",
+    {"signal_logic": "jmri" or "cats",                       (who works the signals; "jmri" when not given)
+     "switches": {"LABEL" or "LABEL/ALIAS": {"block": "OS name", "normal": "B" or "C", "label": "shown text",
                                               "corners": {"A": block, "B": .., "C": .., "D": .., "X": middle} or "one",
                                               "routes": {"B": {"ROUTECOMMAND": IO, "SELECTEDREPORT": IO}, "C": {..}}}},
      "blocks":   {"BLOCK": {"name": "layout name", "station": "..", "discipline": "CTC", "occupied": IO, "unoccupied": IO}},
      "masts":    {"MAST": {"name": "mast user name", "template": "physical signal template", "pantype": "LAMP2",
                            "orient": "LEFT", "RIGHT", "TOP" or "BOTTOM" (optional: the way the lamps point),
-                           "location": a SIGLOCATION such as "LEFTLOW" (optional: where in its cell)}}}
+                           "location": a SIGLOCATION such as "LEFTLOW" (optional: where in its cell),
+                           "place": {"track": track id, "to": node, "at": "near" or "far", "heads": 1 to 3,
+                                     "switch": "..", "dir": ".."} (optional)}},
+     "tracks":   {"TRACK ID": "BLOCK"}}
 
 IO is one CATS IOSPEC: {"DECADDR": .., "JMRIPREFIX": .., "USER_NAME": .., "command": "close" or "throw"} (also
 JMRIDEVICE, EXIT_CMD, DELAY). A switch key is its label (every switch of that number) or label/alias (one of them; a key that
@@ -24,16 +28,22 @@ edge. BLOCK is the panel's block name after the switches'
 (field or planned; virtual masts are not drawn). It goes on the block boundary nearest where it stands on its run:
 on the edge of the block it protects (the side toward the switch or end its move is heading for), facing out of
 that block, on the right-hand side of the move.
+
+`schematic tables --cats-bindings` also writes `tracks` and `place`, by the ids the solved bands give their tracks and
+nodes. `tracks` names the block a track is in; tracks given one name are one block, as is a switch or a double crossover
+corner of that name. A mast with a `place` needs no entry in a band's `signals`: it stands on `track`, read by a train on
+its way to the track's end `to`, at the block boundary nearest that end, or nearest the other end where `at` is "far".
 """
 
 from collections import defaultdict
 
 from .cats_grid import OPPOSITE
 from .cats_px import LOC_XY
+from .cats_templates import LOGICS
 from .core import XOVER_ONE, SchematicError, check_default_xovers, other_names, switch_ref
 
 __all__ = [
-    "DISCIPLINES", "SIG_PANTYPES", "IOSPEC_KEYS", "ROUTE_TAGS", "node_of", "check_io", "check_bindings",
+    "DISCIPLINES", "SIG_PANTYPES", "IOSPEC_KEYS", "ROUTE_TAGS", "node_of", "check_io", "check_bindings", "check_tracks",
     "switch_bindings", "bind_blocks", "bind_routes", "label_of", "check_xover_bindings",
     "check_one_name_per_block"
 ]
@@ -75,8 +85,11 @@ def check_bindings(b):
         if unknown:
             raise SchematicError(f"{where}: unknown field {', '.join(sorted(unknown))} (fields: {', '.join(allowed)})")
         return {k: v for k, v in obj.items() if not k.startswith("_")}
-    b = fields(b, ("switches", "blocks", "masts"), "bindings")
-    out = {"switches": {}, "blocks": {}, "masts": {}}
+    b = fields(b, ("signal_logic", "switches", "blocks", "masts", "tracks"), "bindings")
+    logic = b.get("signal_logic", LOGICS[0])
+    if logic not in LOGICS:
+        raise SchematicError(f"bindings signal_logic {logic!r} is none of {', '.join(LOGICS)}")
+    out = {"signal_logic": logic, "switches": {}, "blocks": {}, "masts": {}, "tracks": _track_names(b.get("tracks") or {})}
     section = lambda name: fields(b.get(name) or {}, [k for k in (b.get(name) or {})], f"bindings {name}")
     for key, e in section("switches").items():
         e = fields(e, ("block", "normal", "routes", "label", "corners"), f"switch {key}")
@@ -113,15 +126,35 @@ def check_bindings(b):
                 e[f] = check_io(e[f], f"block {key} {f}")
         out["blocks"][key] = e
     for key, e in section("masts").items():
-        e = fields(e, ("name", "template", "pantype", "orient", "location"), f"mast {key}")
+        e = fields(e, ("name", "template", "pantype", "orient", "location", "place"), f"mast {key}")
         if e.get("pantype") is not None and e["pantype"] not in SIG_PANTYPES:
             raise SchematicError(f"mast {key}: pantype is one of {', '.join(SIG_PANTYPES)}")
         if e.get("orient") is not None and e["orient"] not in OPPOSITE:
             raise SchematicError(f"mast {key}: orient is one of {', '.join(OPPOSITE)}")
         if e.get("location") is not None and e["location"] not in LOC_XY:
             raise SchematicError(f"mast {key}: location is one of {', '.join(LOC_XY)}")
+        if "place" in e:
+            e["place"] = place = fields(e["place"], ("track", "to", "at", "heads", "switch", "dir"), f"mast {key} place")
+            if not place.get("track") or not place.get("to") or place.get("at") not in ("near", "far") or \
+                    place.get("heads") not in (1, 2, 3):
+                raise SchematicError(f"mast {key}: its place needs a track, the end it is read toward (to), at (near or "
+                                     "far) and its heads, 1 to 3")
         out["masts"][key] = e
     return out
+
+
+def _track_names(obj):
+    """The `tracks` of the bindings: text by track id."""
+    if not isinstance(obj, dict) or not all(isinstance(v, str) and v.strip() for v in obj.values()):
+        raise SchematicError("bindings tracks: give a block name for each track id")
+    return dict(obj)
+
+
+def check_tracks(bands, tracks):
+    """Stop on a track id no drawn band has."""
+    if unknown := sorted(set(tracks) - {sid for _, band, _ in bands for sid in band["strands"]}):
+        raise SchematicError(f"bindings name track {', '.join(unknown)}, which no drawn band has: write the bindings "
+                             "again from this plan")
 
 
 def switch_bindings(bands, switches):

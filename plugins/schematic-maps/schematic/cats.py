@@ -47,8 +47,8 @@ from .cats_px import GRID_PX, TEXT_PX, SIG_PX, LOC_XY, crosses, frill_box, overl
 from .cats_labels import SPILL_RANKS, place_labels
 from .cats_fit import check_fit, faults, parse_fit, parse_size, parse_window, shown, summary
 from .cats_bind import (                                    # bindings file checks; blocks, routes and names
-    DISCIPLINES, SIG_PANTYPES, IOSPEC_KEYS, ROUTE_TAGS, bind_blocks, bind_routes, check_bindings, check_io, label_of,
-    node_of, switch_bindings, check_xover_bindings, check_one_name_per_block)
+    DISCIPLINES, SIG_PANTYPES, IOSPEC_KEYS, ROUTE_TAGS, bind_blocks, bind_routes, check_bindings, check_io, check_tracks,
+    label_of, node_of, switch_bindings, check_xover_bindings, check_one_name_per_block)
 from .cats_masts import (                                   # masts: binding, gantries, spot choice
     SIG_LOCATION, INK_CLEAR, POINT_ZONE, SPOT_COST, SPOT_PER_PX, GANTRY_SHIFT, GANTRY_SPAN, bind_masts, box_gap,
     gantry_look, lamp_way, mast_gap, mast_size, move_gap, move_of, place_mast, points_zones, shift_gaps, spot_costs)
@@ -89,7 +89,10 @@ def panel(bands, scale=SCALE, bindings=None, max_cols=None, helix_blocks="one", 
     at = lambda v: math.floor(scale * v + 0.5)          # one rounding everywhere: half up
     bindings = check_bindings(bindings or {})
     sw_bind = switch_bindings(bands, bindings["switches"])
+    in_block = bindings["tracks"]               # track -> the block the bindings say it is in
+    check_tracks(bands, in_block)
     P = Panel()
+    P.signal_logic = bindings["signal_logic"]
     P.titles = [t for t, _b, _o in bands]
     if compact:
         P.pending = []
@@ -204,7 +207,10 @@ def panel(bands, scale=SCALE, bindings=None, max_cols=None, helix_blocks="one", 
                 reach[n] = (depth + 1) // 2 + OS_REACH     # the X, then past its points
 
         # a compact panel widens the grid columns of level tracks too short to part the OS blocks at their ends
-        widen = widened_columns(title, band, drawn, reach, P.log) if compact else {}
+        # (any panel does, for a track the bindings give a block of its own)
+        held = {e.get("block") for e in sw_bind.values()} | {b for c in xblocks.values() for b in c.values()}
+        own = {sid for sid in strands if in_block.get(sid) and in_block[sid] not in held}
+        widen = widened_columns(title, band, drawn, reach, P.log, own, scale) if compact or own else {}
         extra = column_shift(widen)
         pt = lambda p: (ox + at(p[0]) + extra(p[0]), oy + at(p[1]) + rshift(p[1]))
 
@@ -251,7 +257,7 @@ def panel(bands, scale=SCALE, bindings=None, max_cols=None, helix_blocks="one", 
             for (cell, track, _, _), key in zip(pieces, owner):
                 P.add(cell, track, key, f"track {s['name'] or sid}")
             if track_key in P.blocks:
-                P.blocks[track_key] = s["name"] or f"{node_ref(nodes[u])}-{node_ref(nodes[v])}"
+                P.blocks[track_key] = in_block.get(sid) or s["name"] or f"{node_ref(nodes[u])}-{node_ref(nodes[v])}"
             for n, end_pt, nxt, key in ((u, pts[0], steps[0][1], owner[0]), (v, pts[-1], steps[-1][0], owner[-1])):
                 d = nodes[n]
                 if d["kind"] == "end":
@@ -269,7 +275,7 @@ def panel(bands, scale=SCALE, bindings=None, max_cols=None, helix_blocks="one", 
             # the strand whose end is at the top of the run, first
             top_first = sorted(range(len(sids)), key=lambda i: info[sids[i]]["pts"][-1 if strands[sids[i]]["dst"][0] == t
                                                                                     else 0][1])
-            names = {strands[k]["name"] for k in sids}
+            names = {in_block.get(k) or strands[k]["name"] for k in sids}
             split = len(sids) == 2 and "" not in names and None not in names and len(names) == 2 and y2 > y1
             mid = (y1 + y2) // 2
             if split:           # two named tracks: a boundary in the middle of the run
@@ -493,10 +499,18 @@ def panel(bands, scale=SCALE, bindings=None, max_cols=None, helix_blocks="one", 
 
     # block names: unique; an OS block after its switch numbers (several when tracks too short to part them merge it).
     # A block name bound to switches is one block wherever they are, and is never suffixed.
+    def bound_name(key):
+        if key[0] == "track":
+            return in_block.get(key[1].split(":", 1)[1])
+        return sw_bind.get(node_of(key), {}).get("block") if key[0] == "os" else None
     by_bound = defaultdict(list)
     for key in P.blocks:
-        if key[0] == "os" and sw_bind.get(node_of(key), {}).get("block"):
-            by_bound[sw_bind[node_of(key)]["block"]].append(key)
+        if bound_name(key):
+            by_bound[bound_name(key)].append(key)
+    for (bi, n), corner in xblocks.items():     # a track may be part of a double crossover's corner block
+        for leg, name in corner.items():
+            if leg != "X" and name in by_bound:
+                by_bound[name].append(("corner", f"b{bi}:{n}", leg))
     for keys in by_bound.values():
         for k in keys[1:]:
             P.union(keys[0], k)
@@ -514,8 +528,7 @@ def panel(bands, scale=SCALE, bindings=None, max_cols=None, helix_blocks="one", 
             P.names[root] = cornered.pop()      # never suffixed: defaults are checked clear, bound names are kept
             continue
         labels = sorted({label_of(bands, k) for k in keys if k[0] == "os"} - {""}, key=number_order)
-        bound = sorted({sw_bind[node_of(k)]["block"] for k in keys
-                        if k[0] == "os" and sw_bind.get(node_of(k), {}).get("block")})
+        bound = sorted({bound_name(k) for k in keys} - {None})
         if len(bound) > 1:
             raise SchematicError(f"switches {', '.join(labels)} share one OS block (the track between them is too "
                                  f"short to part them), but are bound to blocks {', '.join(bound)}")
@@ -535,6 +548,9 @@ def panel(bands, scale=SCALE, bindings=None, max_cols=None, helix_blocks="one", 
         else:
             P.names[root] = unique(base)
     check_one_name_per_block(P, bands, groups)          # an invariant bind_blocks relies on
+    if lost := sorted(set(in_block.values()) - set(P.names.values())):
+        raise SchematicError(f"no room on the panel for block {', '.join(lost)} between its neighbours" +
+                             ("; draw it at 2 cells per grid unit" if compact else ""))
     bind_blocks(P, bindings["blocks"], set(by_bound))
     bind_routes(P, sw_bind)
     bind_masts(P, bands, bindings["masts"], chains, turn_bounds, compact, max_cols=max_cols)
