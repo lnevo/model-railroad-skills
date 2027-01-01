@@ -131,7 +131,7 @@ With every one of them, Signal Mast Logic does not hold opposing trains apart be
 
 `signal_logic` (since 0.1.86) says who works the signals of a railroad with a CATS panel. A mast has one owner:
 
-- `jmri` (used when none is given): JMRI's Signal Mast Logic sets every signal, and CATS only holds a signal at Stop and releases it. Every template has `HOLD_ONLY="true"`. Any signal system works.
+- `jmri` (used when none is given): JMRI's Signal Mast Logic sets every signal, and CATS only holds a signal at Stop and releases it. Every template has `HOLD_ONLY="true"`. Any signal system works. CATS colours a signal by the aspect its mast shows: a flashing yellow (`Approach Medium`, `Diverging Approach Medium`) is green, as CATS has it. *Refresh Layout* in CATS sends its own indication to the masts, so one may stand at Stop or Restricting until JMRI sets it again. Do not set a track to `Slow` in Designer: with the two-head CSX masts *Refresh Layout* would then fail.
 - `cats`: CATS sets every signal, and the tables hold no Signal Mast Logic: `--logic` stops with a message. Do not discover any in JMRI. Signals work only while CATS runs.
 
 With `cats`, CATS picks the aspect from the speed of the route up to the next signal and that of the route past it. The panel gives each diverging track, the one a switch takes when thrown, `SPEED="Medium"`, which is also what CATS takes for one with no speed. All other track is at normal speed. You can set `Limited` or `Slow` in Designer. Not every aspect can be shown:
@@ -139,9 +139,11 @@ With `cats`, CATS picks the aspect from the speed of the route up to the next si
 | `signal_system` | Known limit when CATS sets the signals |
 |---|---|
 | `basic` | no warning that the next signal shows Approach or a diverging route |
-| `CSX-1998` | a diverging route on two heads shows Medium Approach when the next signal is at Stop and when its route diverges too, and on a high mast also when it is at Approach. A two-head dwarf has no Approach or Advance Approach: a straight route shows Slow Approach or Medium Advance Approach instead. A two-head high mast stays at Stop for a route at `Slow` |
-| `CSX-1998-three-heads` | the same on two-head dwarfs; the three-head masts show all the speeds |
-| `BNSF-1996` | dwarfs and flashing aspects as above. The aspects that need more than CATS's four speeds are not used: Advance Approach, Approach Restricting, and Diverging Clear for 50 MPH |
+| `CSX-1998` | a diverging route on two heads shows Medium Approach when the next signal is at Stop and when its route diverges too, and on a high mast also when it is at Approach. A two-head dwarf has no Approach or Advance Approach: a straight route shows Slow Approach or Medium Advance Approach instead. A two-head high mast stays at Stop for a route at `Slow`. Before a one-head dwarf, which shows only Slow aspects, a mast can show Clear or a Medium aspect where JMRI's logic gives a slower one: CATS tells a signal only the speed of the route past the next one |
+| `CSX-1998-three-heads` | the same on two-head dwarfs and before one-head dwarfs; the three-head masts show all the speeds |
+| `BNSF-1996` | dwarfs and flashing aspects as above. The aspects that need more than CATS's four speeds are not used: Advance Approach, Approach Restricting, and Diverging Clear for 50 MPH. A mast shows Clear before a two-head one at Approach Medium (Diverging), where JMRI's logic gives Approach Medium |
+
+With `cats` and a CSX system, a signal that is not at a control point may be drawn green on the CATS panel when it shows yellow.
 
 - A signal shows Restricting for a route with no signal beyond it, such as one to a buffer stop, and for a call-on. `basic`, and the two-head and three-head masts of CSX-1998, have no Restricting, so they stay at Stop.
 - A one-head mast has no diverging aspect in any of the systems.

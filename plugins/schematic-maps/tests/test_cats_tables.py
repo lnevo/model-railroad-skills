@@ -135,10 +135,28 @@ class SignalLogic(unittest.TestCase):
                     self.assertEqual(colours.pop("HOLD_ONLY", None), "true" if logic == "jmri" else None)
                     colours.pop("ADVANCE", None)
                     self.assertEqual(len(colours), 30)
-                    self.assertEqual({el.get(tag) for tag in colours},
+                    self.assertEqual({el.get(tag) for tag in colours} - ({None} if logic == "jmri" else set()),
                                      set(cats_templates.TEMPLATES[el.get("TEMPLATENAME")].looks))
                     self.assertEqual({len(c.split("|")) for c in colours.values()}, {int(el.get("TEMPLATEHEADS"))})
                     self.assertEqual((el.get("R281") == "Stop", el.get("R292")), (False, "Stop"))
+
+    def test_a_one_head_mast_shows_approach_before_a_slow_route(self):
+        """A CLS-3-3-hi at Stop on a slow route gives the mast before it CATS's tag R284."""
+        self.assertEqual(cats_templates.aspects(cats_templates.TEMPLATES["CLS-3-hi"])["R284"], "Approach")
+
+    def test_an_aspect_for_a_next_signal_at_stop_is_drawn_yellow_when_jmri_sets_it(self):
+        """CATS draws the colour of the first tag, in AspectMap.IndicationNames' order, that names the aspect."""
+        order = ("R281 R281B R282 R284 RES_NORM ADV_NORM R285 R281C C412 C413 C414 RES_LIM ADV_LIM R281D "
+                 "R283 C417 R283A R283B RES_MED ADV_MED R286 R287 C422 C423 C424 RES_SLO ADV_SLO R288 R291 R292").split()
+        yellow = {"ADV_NORM", "R285", "ADV_LIM", "R281D", "ADV_MED", "R286", "ADV_SLO", "R288"}
+        red = {"RES_NORM", "RES_LIM", "RES_MED", "RES_SLO", "R291", "R292"}
+        for el in cats_templates.signal_templates(cats_templates.TEMPLATES, "jmri"):
+            true = cats_templates.aspects(cats_templates.TEMPLATES[el.get("TEMPLATENAME")])
+            for aspect in {true[t] for t in ("R285", "R281D", "R286", "R288")} | {"Stop"}:
+                with self.subTest(el.get("TEMPLATENAME"), aspect=aspect):
+                    self.assertIn(next(t for t in order if el.get(t) == aspect), red if aspect == "Stop" else yellow)
+            for tag in order:       # CATS may send the name: it is the true aspect or a more restrictive one
+                self.assertIn(el.get(tag), (true[tag], "Stop", "Restricting", None))
 
     def test_only_diverging_tracks_have_a_speed_and_only_when_cats_sets_the_signals(self):
         for got, given in ((plan(), facts()), crossings()):

@@ -10,8 +10,12 @@ JMRI aspect it sets on the mast (items/PhysicalSignal.java), and its ASPECTMAP t
 | between them. ADVANCE="true" has CATS tell a next signal at Approach from one at Clear.
 
 An aspect the mast's type lacks is refused by JMRI, and the mast would keep its last one. So every indication names an
-aspect of the type: what JMRI's file of the type (xml/signals) gives for that next signal where that fits the route,
-else a more restrictive aspect it has. With no aspect for restricted speed that is Stop.
+aspect of the type: what JMRI's file of the type (xml/signals) gives for a next signal of that route speed where that
+fits the route, else a more restrictive aspect it has. With no aspect for restricted speed that is Stop. CATS does not
+say which aspect or mast type comes next, so before a one-head dwarf, or an SL-2A at Approach Medium (Diverging), the
+aspect can be less restrictive than the one JMRI's logic gives (signal_systems, `cats_limit`).
+
+With "jmri" the names also colour the signal on the CATS panel, and `held_names` changes some of them for that.
 """
 from __future__ import annotations
 
@@ -68,7 +72,7 @@ TEMPLATES: dict[str, Template] = {
         {**_any_speed(_BASIC_DIVERGING), "normal": _BASIC}, advance=False),
     "CLS-3-hi": Template(
         {"Clear": ("green",), "Approach": ("yellow",), "Restricting": ("lunar",), "Stop": ("red",)},
-        _any_speed(_row("Clear", "Clear", "Clear", "Approach", "Restricting"))),
+        _any_speed(_row("Clear", "Clear", "Clear", "Approach", "Restricting", slow="Approach"))),
     "CLS-3-lo": Template(
         {"Slow Clear": ("green",), "Slow Approach": ("yellow",), "Restricting": ("lunar",), "Stop": ("red",)},
         _any_speed(_row("Slow Clear", "Slow Approach", "Slow Clear", "Slow Approach", "Restricting"))),
@@ -135,6 +139,28 @@ def aspects(template: Template) -> dict[str, str]:
     return shown | dict.fromkeys(STOPS, "Stop")
 
 
+def held_names(template: Template) -> dict[str, str]:
+    """{CATS's tag: the aspect to name for it} when JMRI sets the mast. CATS then looks up the aspect the mast shows and
+    colours its signal as the first tag that names it (SignalTemplate.getAspectKey), and four tags of each speed are
+    green. So no green tag may be the first to name an aspect for a next signal at Stop, which is yellow.
+
+    CATS can still send a name to the mast, held or not: at start and on Refresh Layout (PhysicalSignal.refresh). So
+    the name put there instead is Stop, once a red tag has named it, for else Stop would be drawn green; or
+    Restricting, which JMRI's logic never sets on the one-head masts that need this. A type with neither gets no name:
+    CATS's refresh then fails on that tag, which only a next route at Slow, a speed cats_xml never writes here, gives.
+    """
+    shown, named = aspects(template), {}
+    yellow = {row[5] for row in template.shown.values()}
+    for tags in INDICATIONS.values():
+        for tag in (*tags[:4], tags[6], *tags[4:6]):        # the order of AspectMap.IndicationNames
+            aspect = shown[tag]
+            if tag in tags[:4] and aspect in yellow and aspect not in named.values():
+                aspect = "Stop" if "Stop" in named.values() else "Restricting" if "Restricting" in template.looks else ""
+            if aspect:
+                named[tag] = aspect
+    return {tag: named[tag] for tag in shown if tag in named} | dict.fromkeys(STOPS, "Stop")
+
+
 def signal_templates(names: Collection[str], logic: str) -> list[ET.Element]:
     """The SIGNALTEMPLATE elements of the templates in `names` that TEMPLATES has, for `logic`, one of LOGICS."""
     out = []
@@ -143,7 +169,7 @@ def signal_templates(names: Collection[str], logic: str) -> list[ET.Element]:
             continue
         shown = aspects(template)
         made = ET.Element("SIGNALTEMPLATE", TEMPLATEKIND="Lamp", TEMPLATEHEADS=str(len(template.looks["Stop"])),
-                          TEMPLATENAME=name, **shown)
+                          TEMPLATENAME=name, **(held_names(template) if logic == "jmri" else shown))
         colours = ET.SubElement(made, "ASPECTMAP", **{tag: "|".join(template.looks[a]) for tag, a in shown.items()})
         if template.advance:
             colours.set("ADVANCE", "true")
