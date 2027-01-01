@@ -22,19 +22,22 @@ from .config import Config
 from .paths import Paths
 
 ICON_DIR = Path(__file__).resolve().parent / "assets" / "icons"
-ICON_ROAD_NAME = ICON_DIR / "railroad.png"  # tracks in a circle
-ICON_ROAD_NUM = ICON_DIR / "number.png"     # # in a circle
-ICON_DESC = ICON_DIR / "pencil.png"         # pencil in a circle
+ICONS = {
+    "road_name": ICON_DIR / "railroad.png",   # tracks in a circle
+    "road_number": ICON_DIR / "number.png",   # # in a circle
+    "description": ICON_DIR / "pencil.png",   # pencil in a circle
+}
 
 
 @dataclass
 class Card:
-    kind: str              # car | loco
-    type_label: str        # the boxed title, e.g. "BOX CAR", "LOCOMOTIVE"
+    kind: str              # car | loco | train
+    type_label: str        # the boxed title, e.g. "BOX CAR", "LOCOMOTIVE", "TRAIN"
     road_name: str         # cfg.display_road(marks)
     road_number: str
     description: str
     image: Path | None
+    orders: tuple[str, ...] | None = None  # a train card's work orders, printed in place of the picture
 
 
 @dataclass(frozen=True)
@@ -204,6 +207,7 @@ FRAME_GROW_TWIPS = 45
 FRAME_GROW_PT = 72.0 / 32
 FRAME_ARCSIZE = 0.07
 FRAME_BASE_H_PT = 3.16 * 72.0
+WORK_ORDER_LINES = 7      # a train card's orders and ruled lines together; one line is always ruled
 LOGO_W_IN = 0.56
 PICTURE_W_IN = 1.84
 ICON_W_IN = 0.15
@@ -237,6 +241,14 @@ def pad(cell, top=0, left=0, bottom=0, right=0) -> None:
         s.set(qn("w:type"), "dxa")
         el.append(s)
     tc_pr.append(el)
+
+
+def shade(cell, fill: str) -> None:
+    """A solid cell fill, RRGGBB."""
+    el = OxmlElement("w:shd")
+    el.set(qn("w:fill"), fill)
+    el.set(qn("w:val"), "clear")
+    _tc_pr(cell).append(el)
 
 
 def row_h(row, twips: int) -> None:
@@ -408,6 +420,11 @@ def _line_spacing(parent, line_twips: int):
     parent.append(spacing)
 
 
+def exact_line(p, line_twips: int) -> None:
+    """Make a paragraph one line of exactly this height, with no space round it."""
+    _line_spacing(p._p.get_or_add_pPr(), line_twips)
+
+
 def _tiny_paragraph() -> OxmlElement:
     """A one-point paragraph: Word needs a paragraph after a table, and this one costs no room."""
     p = OxmlElement("w:p")
@@ -456,21 +473,35 @@ def tighten_revision_cell(cell, line_twips: int = H_FOOTER_LINE_TWIPS) -> None:
         if not extra.findall(qn("w:r")):
             tc.remove(extra)
     if paragraphs:
-        _line_spacing(cell.paragraphs[0]._p.get_or_add_pPr(), line_twips)
+        exact_line(cell.paragraphs[0], line_twips)
 
 
-# ---- the card
+# ---- the parts every card shares
 
-def build_card(cell, card: Card, idx: int, spec: SheetSpec, cfg: Config) -> None:
-    """Draw one card into a sheet slot. Width scales with the slot (the art sits on a block 285
-    twips narrower than the slot); extra slot height goes to the picture row and the frame. All
-    else is fixed, as measured on the poker slot."""
-    slot_w = round(spec.slot_w * 1440)
-    extra_h = round(spec.slot_h * 1440) - POKER_SLOT_H
-    block_w = slot_w - BLOCK_GAP
+@dataclass(frozen=True)
+class CardSize:
+    """Twips. The art sits on a block 285 twips narrower than the slot, so width scales with the
+    slot; extra_h is the slot height beyond the poker slot, for the part of a card that can grow."""
+    card_w: int
+    content_w: int
+    frame_w: int
+    extra_h: int
+
+    @property
+    def frame_h_pt(self) -> float:
+        return FRAME_BASE_H_PT + FRAME_GROW_PT + self.extra_h / 20.0
+
+
+def card_size(spec: SheetSpec) -> CardSize:
+    block_w = round(spec.slot_w * 1440) - BLOCK_GAP
     card_w = block_w - 2 * CONTENT_MARGIN
-    frame_w = block_w - 2 * FRAME_MARGIN
+    return CardSize(card_w=card_w, content_w=card_w - 2 * SIDE_PAD, frame_w=block_w - 2 * FRAME_MARGIN,
+                    extra_h=round(spec.slot_h * 1440) - POKER_SLOT_H)
 
+
+def card_table(cell, idx: int, rows: int, dims: CardSize):
+    """Clear the slot, anchor the rounded frame and return the card's one-column table. It has no
+    border: the frame is the card outline."""
     cell.text = ""
     pad(cell, top=CARD_TOP_PAD, left=CENTER_OFFSET, right=BLOCK_GAP - CENTER_OFFSET)
     cell.vertical_alignment = WD_ALIGN_VERTICAL.TOP
@@ -481,35 +512,103 @@ def build_card(cell, card: Card, idx: int, spec: SheetSpec, cfg: Config) -> None
     lead.paragraph_format.line_spacing = Pt(1)
     add_round_frame(
         lead, idx,
-        width_pt=(frame_w + 2 * FRAME_GROW_TWIPS) / 20.0,
-        height_pt=FRAME_BASE_H_PT + FRAME_GROW_PT + extra_h / 20.0,
+        width_pt=(dims.frame_w + 2 * FRAME_GROW_TWIPS) / 20.0,
+        height_pt=dims.frame_h_pt,
         left_pt=(FRAME_MARGIN - FRAME_GROW_TWIPS) / 20.0,
         top_pt=1.0)
 
-    # One column, four stacked sections, no border: the rounded frame is the card outline.
-    t = cell.add_table(rows=4, cols=1)
+    t = cell.add_table(rows=rows, cols=1)
     t.alignment = WD_TABLE_ALIGNMENT.CENTER
-    tbl_width_dxa(t, card_w, center=True)
-    grid(t, [card_w])
+    tbl_width_dxa(t, dims.card_w, center=True)
+    grid(t, [dims.card_w])
     borders(t, outer=0)
+    return t
+
+
+def section(row, height: int, dims: CardSize, *, top=0, bottom=0, side=SIDE_PAD, valign=None):
+    """Give one row of the card table its exact height; returns its cell, padded and aligned."""
+    row_h(row, height)
+    cell = row.cells[0]
+    width(cell, dims.card_w)
+    pad(cell, top=top, left=side, bottom=bottom, right=side)
+    if valign is not None:
+        cell.vertical_alignment = valign
+    return cell
+
+
+def two_columns(cell, left_w: int, right_w: int):
+    """A borderless one-row table for a card's head; returns its two cells."""
+    table = cell.add_table(rows=1, cols=2)
+    tbl_width_dxa(table, left_w + right_w, center=False)
+    grid(table, [left_w, right_w])
+    borders(table, outer=0)
+    left, right = table.rows[0].cells
+    width(left, left_w)
+    width(right, right_w)
+    return left, right
+
+
+def ruled_title(cell, inner_w: int, pad_tb: int):
+    """A centred line between a top and bottom rule that hug the text; returns its paragraph."""
+    title = cell.add_table(rows=1, cols=1)
+    tbl_width_dxa(title, inner_w, center=False)
+    grid(title, [inner_w])
+    borders(title, outer=0)
+    tc = title.rows[0].cells[0]
+    width(tc, inner_w)
+    pad(tc, top=pad_tb, bottom=pad_tb)
+    hrule(tc, size=INNER_BORDER, color=DIVIDER_CLR)
+    p = tc.paragraphs[0]
+    para(p, align=WD_ALIGN_PARAGRAPH.CENTER)
+    return p
+
+
+def inset_box(cell, box_w: int):
+    """A centred one-cell box with a soft border; returns its cell."""
+    table = cell.add_table(rows=1, cols=1)
+    tbl_width_dxa(table, box_w, center=True)
+    grid(table, [box_w])
+    borders(table, outer=INNER_BORDER, color=DIVIDER_CLR)
+    inner = table.rows[0].cells[0]
+    width(inner, box_w)
+    return inner
+
+
+# ---- the card
+
+def field_icon(name: str, cfg: Config) -> Path:
+    """The icon beside a field (a key of ICONS): the railroad's own, else the plugin's."""
+    own = cfg.icons.get(name)
+    if own is not None and not own.is_file():
+        raise SystemExit(f"cards.toml: icons.{name}: there is no file {own}")
+    return own or ICONS[name]
+
+
+def work_orders(cell, heading, orders: tuple[str, ...]) -> None:
+    """A train card's WORK ORDERS heading, its orders, then ruled lines to write on (at least one)."""
+    text(heading.add_run(), "WORK ORDERS", bold=True, size=6, color=LABEL_CLR)
+    for line in orders:
+        p = cell.add_paragraph()
+        para(p, align=WD_ALIGN_PARAGRAPH.LEFT, before=3)
+        text(p.add_run(), line, size=5.5, color=VALUE_CLR)
+    for _ in range(max(1, WORK_ORDER_LINES - len(orders))):
+        p = cell.add_paragraph()
+        para(p, align=WD_ALIGN_PARAGRAPH.LEFT, before=5)
+        text(p.add_run(), "_" * 46, size=5.5, color=(170, 170, 170))
+
+
+def build_card(cell, card: Card, idx: int, spec: SheetSpec, cfg: Config) -> None:
+    """Draw one card into a sheet slot. Width scales with the slot; extra slot height goes to the
+    picture row and the frame. All else is fixed, as measured on the poker slot."""
+    dims = card_size(spec)
+    extra_h, content_w = dims.extra_h, dims.content_w
+    t = card_table(cell, idx, 4, dims)
 
     # Section 0: logo left, boxed type title right.
-    row_h(t.rows[0], H_HEADER)
-    c_head = t.rows[0].cells[0]
-    width(c_head, card_w)
-    pad(c_head, top=20, left=SIDE_PAD, bottom=20, right=SIDE_PAD)
-    c_head.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
-
-    content_w = card_w - 2 * SIDE_PAD
+    c_head = section(t.rows[0], H_HEADER, dims, top=20, bottom=20, valign=WD_ALIGN_VERTICAL.CENTER)
     logo_w = 900
     title_w = content_w - logo_w
-    head = c_head.add_table(rows=1, cols=2)
-    tbl_width_dxa(head, content_w, center=False)
-    grid(head, [logo_w, title_w])
-    borders(head, outer=0)
-    h_logo, h_title = head.rows[0].cells
-    width(h_logo, logo_w)
-    width(h_title, title_w)
+    h_logo, h_title = two_columns(c_head, logo_w, title_w)
     for c in (h_logo, h_title):
         c.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
 
@@ -522,42 +621,24 @@ def build_card(cell, card: Card, idx: int, spec: SheetSpec, cfg: Config) -> None
     elif cfg.short_name:  # no logo: the short name keeps the card's railroad on it
         text(p.add_run(), cfg.short_name, size=9 if len(cfg.short_name) <= 4 else 7, bold=True)
 
-    # The type: centred capitals between a top and bottom rule that hug the text.
+    # The type, in centred capitals.
     pad(h_title, left=150, right=0, top=0, bottom=0)
-    inner_title = title_w - 150
-    type_box = h_title.add_table(rows=1, cols=1)
-    tbl_width_dxa(type_box, inner_title, center=False)
-    grid(type_box, [inner_title])
-    borders(type_box, outer=0)
-    tc = type_box.rows[0].cells[0]
-    width(tc, inner_title)
-    pad(tc, top=36, bottom=36)
-    hrule(tc, size=INNER_BORDER, color=DIVIDER_CLR)
-    p = tc.paragraphs[0]
-    para(p, align=WD_ALIGN_PARAGRAPH.CENTER)
+    p = ruled_title(h_title, title_w - 150, 36)
     text(p.add_run(), card.type_label.upper(), bold=True, size=12)
     tighten_cell(h_title)
     tighten_cell(c_head)
 
-    # Section 1: the picture, in its own inset box.
-    row_h(t.rows[1], max(H_IMAGE + extra_h, 1700))
-    c_img = t.rows[1].cells[0]
-    width(c_img, card_w)
-    pad(c_img, top=IMG_OUTER_PAD_TOP, left=SIDE_PAD, bottom=IMG_OUTER_PAD_BOTTOM, right=SIDE_PAD)
-    c_img.vertical_alignment = WD_ALIGN_VERTICAL.TOP
-
-    img_w = card_w - 2 * SIDE_PAD
-    img = c_img.add_table(rows=1, cols=1)
-    tbl_width_dxa(img, img_w, center=True)
-    grid(img, [img_w])
-    borders(img, outer=INNER_BORDER, color=DIVIDER_CLR)
-    ic = img.rows[0].cells[0]
-    width(ic, img_w)
+    # Section 1: the picture, or a train card's work orders, in its own inset box.
+    c_img = section(t.rows[1], max(H_IMAGE + extra_h, 1700), dims, top=IMG_OUTER_PAD_TOP,
+                    bottom=IMG_OUTER_PAD_BOTTOM, valign=WD_ALIGN_VERTICAL.TOP)
+    ic = inset_box(c_img, content_w)
     ic.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
     pad(ic, top=IMG_INNER_PAD, bottom=IMG_INNER_PAD, left=40, right=40)
     p = ic.paragraphs[0]
     para(p, align=WD_ALIGN_PARAGRAPH.CENTER)
-    if card.image is not None and Path(card.image).is_file():
+    if card.orders is not None:
+        work_orders(ic, p, card.orders)
+    elif card.image is not None and Path(card.image).is_file():
         # The row has an exact height: a tall picture is fitted by height so nothing is cut off.
         max_h_in = (max(H_IMAGE + extra_h, 1700) - IMG_OUTER_PAD_TOP - IMG_OUTER_PAD_BOTTOM
                     - 2 * IMG_INNER_PAD - 60) / 1440
@@ -572,11 +653,8 @@ def build_card(cell, card: Card, idx: int, spec: SheetSpec, cfg: Config) -> None
     tighten_cell(c_img)
 
     # Section 2: road name, road number and description, each with an icon.
-    row_h(t.rows[2], H_DATA_SECTION)
-    c_data = t.rows[2].cells[0]
-    width(c_data, card_w)
-    pad(c_data, top=DATA_TABLE_TOP_PAD, left=SIDE_PAD, bottom=8, right=SIDE_PAD)
-    c_data.vertical_alignment = WD_ALIGN_VERTICAL.TOP
+    c_data = section(t.rows[2], H_DATA_SECTION, dims, top=DATA_TABLE_TOP_PAD, bottom=8,
+                     valign=WD_ALIGN_VERTICAL.TOP)
 
     icon_w, label_w = 340, 1040
     value_w = content_w - icon_w - label_w
@@ -585,9 +663,9 @@ def build_card(cell, card: Card, idx: int, spec: SheetSpec, cfg: Config) -> None
     grid(data, [icon_w, label_w, value_w])
     borders(data, outer=INNER_BORDER, inner_h=INNER_BORDER, inner_v=0, color=DIVIDER_CLR)
 
-    fields = [("ROAD NAME:", card.road_name, ICON_ROAD_NAME, False),
-              ("ROAD NUMBER:", card.road_number, ICON_ROAD_NUM, False),
-              ("DESCRIPTION:", card.description, ICON_DESC, True)]
+    fields = [("ROAD NAME:", card.road_name, field_icon("road_name", cfg), False),
+              ("ROAD NUMBER:", card.road_number, field_icon("road_number", cfg), False),
+              ("DESCRIPTION:", card.description, field_icon("description", cfg), True)]
     for ri, (label, value, icon_path, is_desc) in enumerate(fields):
         c_icon, c_lbl, c_val = data.rows[ri].cells
         width(c_icon, icon_w)
@@ -617,7 +695,7 @@ def build_card(cell, card: Card, idx: int, spec: SheetSpec, cfg: Config) -> None
     # Section 3: the footer line.
     row_h(t.rows[3], H_FOOTER)
     c_ftr = t.rows[3].cells[0]
-    width(c_ftr, card_w)
+    width(c_ftr, dims.card_w)
     c_ftr.vertical_alignment = WD_ALIGN_VERTICAL.TOP
     p = c_ftr.paragraphs[0]
     para(p, align=WD_ALIGN_PARAGRAPH.CENTER, before=0, after=0)
@@ -682,23 +760,31 @@ def _separator(doc: Document) -> None:
 
 def build_sheet(cards: list[Card], out: Path, cfg: Config) -> Path:
     """Cards in order, nine (columns x rows) to a page, written to out (.docx)."""
+    return write_sheet(cards, build_card, out, cfg)
+
+
+def write_sheet(items: list, draw, out: Path, cfg: Config) -> Path:
+    """One item per slot, in order, each drawn by draw(cell, item, idx, spec, cfg), written to out."""
     spec = sheet_spec(cfg)
     per_page = spec.columns * spec.rows
     doc = _new_document(spec)
-    pages = [cards[i:i + per_page] for i in range(0, len(cards), per_page)] or [[]]
+    pages = [items[i:i + per_page] for i in range(0, len(items), per_page)] or [[]]
     for page_no, batch in enumerate(pages):
         if page_no:
             _separator(doc)
         table = _slot_grid(doc, spec)
-        for i, card in enumerate(batch):
+        for i, item in enumerate(batch):
             r, c = divmod(i, spec.columns)
-            build_card(table.rows[r].cells[c], card, page_no * per_page + i, spec, cfg)
+            draw(table.rows[r].cells[c], item, page_no * per_page + i, spec, cfg)
         if page_no:
             _break_before(table)
     _separator(doc)
     out = Path(out)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    doc.save(out)
+    try:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        doc.save(out)
+    except OSError as err:
+        raise SystemExit(f"Cannot write {out}: {err.strerror or err}") from None
     return out
 
 

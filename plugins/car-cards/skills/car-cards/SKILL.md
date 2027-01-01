@@ -1,6 +1,6 @@
 ---
 name: car-cards
-description: Turns phone photos of model railroad freight cars and locomotives into printed car cards with the car-cards command. It crops and levels each photo, reads the reporting marks and number, puts every photo on one review page the reader checks in a browser, records the approved cars and locomotives, and prints poker-size cards nine to a sheet. Use when someone wants car cards, equipment cards or rolling stock cards from photos, asks to set up a card folder, run a batch, review or fix crops, check what the lettering says, add locomotive details, print cards or calibrate card stock. Not for waybills, switch lists or train cards.
+description: Turns phone photos of model railroad freight cars and locomotives into printed car cards with the car-cards command. It crops and levels each photo, reads the reporting marks and number, puts every photo on one review page the reader checks in a browser, records the approved cars and locomotives, and prints poker-size cards nine to a sheet. It also prints waybills and train cards from a JSON or CSV list. Use when someone wants car cards, equipment cards or rolling stock cards from photos, asks to set up a card folder, run a batch, review or fix crops, check what the lettering says, add locomotive details, print cards, waybills or train cards, or calibrate card stock. Not for switch lists, or for choosing which shipments to run.
 ---
 
 # Car cards from photos
@@ -36,6 +36,15 @@ The reader gets a printed card for each car and locomotive: the photo, the road 
 
 `cards status` shows the batches, the fleet and the cards waiting to print at any time.
 
+## Waybills and train cards
+
+These need no photos and no batch. The reader gives the list; do not make up shipments or trains.
+
+- `cards waybills FILE` prints an empty bill and a freight bill for each shipment to `output/waybills_<date>.docx`. `--only CODE,CODE` prints only those; a code named twice prints two pairs. `--out PATH` writes somewhere else.
+- `cards trains FILE` prints a card for each train to `output/trains_<date>.docx`, with its work orders and ruled lines in place of the picture.
+
+FILE is JSON or CSV. An error names the row and the column: fix the file with the reader and run it again. Read `references/waybills.md` for the columns before writing a list. Have the reader check a test sheet on plain paper first.
+
 ## Flags
 
 A flag is a reason for the reader to look, not an error. `crop-review` and `crop-failed` (the automatic crop was unsure or found no car), `process-failed` (the photo could not be read; the reason is in the note), `blurry`, `no-marks`, `no-number`, `number-length` (a different digit count from most cars of the same marks in the batch), `road-not-in-fleet` (marks not in `roads.known`), `same-id-as-<photo>` (twice in the batch), `already-recorded` (the car already has a picture in the fleet), `flag-word` (the text holds a word from `review.flag_words`), `maybe-loco`, `ai-says-loco`, `ai-says-car`, `ai-disagrees`.
@@ -46,4 +55,4 @@ A flag is a reason for the reader to look, not an error. `crop-review` and `crop
 
 ## What it does not do
 
-Waybills, switch lists and train cards; reading a locomotive's model or DCC address from the photo; sending cars to any operations program. The CSV files in `data/` are plain, so the reader can take them elsewhere.
+Switch lists; choosing shipments or reading them from an operations program; reading a locomotive's model or DCC address from the photo; sending cars to any operations program. The CSV files in `data/` are plain, so the reader can take them elsewhere.

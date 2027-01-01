@@ -74,7 +74,7 @@ Results on AnyRail's 38 example layouts, with credits and every sheet: [`docs/an
 
 Since 0.1.53 the solve draws the same sheets faster than 0.1.52 did: the column search prices a move from the tracks it moves, a clearance rule is tested without spreading the columns, the row search stops one sweep after its last gain and skips a leg it cannot win with, and the turnback search drops a set of runs that cannot face round its loops before trying it. A big band (100 switches or more, or 20 or more independent loops) gets a lighter search, logged as a warning: only its 3 cheapest orientations that settle are laid out, the row search tries its other starts in the first round only, and a switch tried with its other leg level re-solves only the rows next to it. Smaller bands are drawn as before.
 
-Since 0.1.83 `schematic tables` writes the JMRI tables of a plan: an occupancy block for every piece of track, a turnout for every switch, sensors, virtual signal heads and signal masts. The file holds no panel and no Signal Mast Logic yet. The facts only the owner knows are keys of `NAME.plan_overrides.json`, beside `main_route`, and only the longest train must be given:
+Since 0.1.84 `schematic tables` writes the JMRI tables of a plan: an occupancy block for every piece of track, a turnout for every switch, sensors, virtual signal heads and signal masts. The file holds no panel and no Signal Mast Logic yet. The facts only the owner knows are keys of `NAME.plan_overrides.json`, beside `main_route`, and only the longest train must be given:
 
 ```json
 "train_cm": 150,

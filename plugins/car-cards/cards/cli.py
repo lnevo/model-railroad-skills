@@ -11,6 +11,8 @@
   records BATCH [--dry-run] [--allow-pending]   write approved rows to data/
   locos set ID COL=VALUE.. | locos status       locomotive details a photo cannot give
   print [--all] [--calibrate] [--mark-printed]  cards not yet printed -> output/cards_<date>.docx
+  waybills FILE [--only CODE,..] [--out PATH]   two bills per shipment -> output/waybills_<date>.docx
+  trains FILE [--out PATH]            train cards with work orders -> output/trains_<date>.docx
   status                              batches, fleet counts and cards waiting to print
 """
 from __future__ import annotations
@@ -18,7 +20,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from . import batch, config, fleet, layout
+from . import batch, config, fleet, layout, trains, waybills
 from .paths import Paths, find_root
 from .schema import CAR_COLUMNS, LOCO_COLUMNS, PENDING, REVIEW_COLUMNS
 
@@ -27,7 +29,7 @@ from .schema import CAR_COLUMNS, LOCO_COLUMNS, PENDING, REVIEW_COLUMNS
 LOCO_KEPT = {"roster_id", "photo", "image", "batch", "recorded", "card_built", "card_printed"}
 
 def parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="cards", description="Car and locomotive cards from phone photos.")
+    p = argparse.ArgumentParser(prog="cards", description="Car and locomotive cards from phone photos, waybills and train cards.")
     sub = p.add_subparsers(dest="command", required=True)
 
     s = sub.add_parser("init", help="make cards.toml and the folders in this directory")
@@ -81,6 +83,15 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--all", action="store_true", help="every car and locomotive, printed or not")
     s.add_argument("--calibrate", action="store_true", help="a plain-paper page to hold against the stock")
     s.add_argument("--mark-printed", action="store_true", help="record that the last sheet was printed")
+
+    s = sub.add_parser("waybills", help="an empty and a freight bill for each shipment in a file")
+    s.add_argument("file", type=Path, help="the shipments, .json or .csv")
+    s.add_argument("--only", metavar="CODE,...", help="only these shipments; a code named twice prints twice")
+    s.add_argument("--out", type=Path, help="the .docx to write (default: output/waybills_<date>.docx)")
+
+    s = sub.add_parser("trains", help="a card with work orders for each train in a file")
+    s.add_argument("file", type=Path, help="the trains, .json or .csv")
+    s.add_argument("--out", type=Path, help="the .docx to write (default: output/trains_<date>.docx)")
 
     sub.add_parser("status", help="batches, fleet counts and cards waiting to print")
     return p
@@ -180,6 +191,32 @@ def cmd_print(args, paths: Paths, cfg) -> int:
     return 0
 
 
+def cmd_waybills(args, paths: Paths, cfg) -> int:
+    shipments = waybills.read_shipments(args.file, cfg)
+    if args.only is not None:
+        codes = [c.strip() for c in args.only.split(",") if c.strip()]
+        if not codes:
+            raise SystemExit("--only needs at least one shipment code")
+        shipments = waybills.select_shipments(shipments, codes)
+    if not shipments:
+        print(f"No shipments in {args.file}. Nothing was written.")
+        return 0
+    out = waybills.build_waybills(shipments, args.out or paths.output / f"waybills_{fleet.today()}.docx", cfg)
+    print(f"Wrote {out}: {len(shipments)} empty and {len(shipments)} freight bills. "
+          "Blank bills fill the last page.")
+    return 0
+
+
+def cmd_trains(args, paths: Paths, cfg) -> int:
+    cards = trains.train_cards(trains.read_trains(args.file))
+    if not cards:
+        print(f"No trains in {args.file}. Nothing was written.")
+        return 0
+    out = layout.build_sheet(cards, args.out or paths.output / f"trains_{fleet.today()}.docx", cfg)
+    print(f"Wrote {out}: {len(cards)} train cards.")
+    return 0
+
+
 def cmd_status(paths: Paths) -> int:
     names = sorted(p.parent.name for p in paths.batches.glob("*/review.csv")) if paths.batches.is_dir() else []
     print(f"Batches: {len(names)}")
@@ -238,4 +275,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_locos(args, paths, cfg)
     if c == "print":
         return cmd_print(args, paths, cfg)
+    if c == "waybills":
+        return cmd_waybills(args, paths, cfg)
+    if c == "trains":
+        return cmd_trains(args, paths, cfg)
     return cmd_status(paths)

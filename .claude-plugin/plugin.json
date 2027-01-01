@@ -1,6 +1,6 @@
 {
   "name": "model-railroad-skills",
-  "version": "0.1.0",
+  "version": "0.2.1",
   "description": "Skills and read-only live tools for JMRI, stock JMRI MQTT, CATS and STS.",
   "author": { "name": "lnevo" },
   "repository": "https://github.com/lnevo/model-railroad-skills",

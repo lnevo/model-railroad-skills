@@ -11,6 +11,18 @@
 | `logo` | `""` | A PNG in the card folder, e.g. `"logo.png"`. It prints at the top left of every card, 0.56 in wide. Use a square image. Blank, or a file that is missing, prints `short_name` there instead. |
 | `form` | `"Form CC-1    Rev A"` | The small line at the foot of every card. Put your own form number and revision here. |
 
+## icons
+
+The small pictures beside the three lines of a car, locomotive or train card. Waybills have none.
+
+| Key | Default | What it changes |
+|-----|---------|-----------------|
+| `road_name` | `""` | A PNG in the card folder, e.g. `"icons/road.png"`, for the road name line. |
+| `road_number` | `""` | The same for the road number line. |
+| `description` | `""` | The same for the description line. |
+
+Blank keeps the plugin's icon. Use a square image; it prints 0.15 in wide. The file goes into the sheet at its full size, so keep it small: 96 pixels is enough. An icon that is named but not there stops the command.
+
 ## sheet
 
 | Key | Default | What it changes |
@@ -48,6 +60,20 @@ label = "Cov Hopper"             # prints in place of the type
 A rule needs `type` and `label`; `classes` and `words` are optional and nothing else is accepted. Words match in lower case, in the note typed on the review page (`cards records` keeps it as the car's notes). A description typed into a car's `description` field replaces the whole line, rule and all. With nothing known, the line prints a dash.
 
 A locomotive's line is its `description`, or `<builder> · <model> · <length>'` when that is empty.
+
+## waybills
+
+Used by `cards waybills`. See `waybills.md`.
+
+| Key | Default | What it changes |
+|-----|---------|-----------------|
+| `form` | `"Form WB-1    Rev A"` | The small line at the foot of every waybill. |
+| `logo` | `""` | A PNG for the bills of a station that has no logo of its own, 0.52 in wide. Blank uses `railroad.logo` at 0.48 in, or `short_name` when there is none. |
+| `logos` | `{}` | A station's own logo, e.g. `{ "Hilltop Mine" = "logos/hilltop.png" }`. The key must equal the station in the list, letter for letter. |
+| `colors` | pink, red, orange, yellow, green, blue, purple, brown, black, white, lightblue, lightgrey | The colors a shipment may name for the bar under the title, as six hex digits. Yours are added to these, or replace one of the same name, e.g. `{ teal = "008080" }`. Names match in any case. |
+| `staging_in_out` | `false` | `true` is for a program that calls its off-layout track `STAGING`: on that track the spot always prints `IN` on an empty bill and `OUT` on a freight bill. Other tracks do not change. |
+
+A picture named in `logo` or `logos` that is not there stops the command when a bill needs it. A blank bill, which fills the last page, prints the railroad's logo and a `lightgrey` bar.
 
 ## review
 
