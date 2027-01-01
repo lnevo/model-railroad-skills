@@ -9,9 +9,10 @@ CATS is a CTC dispatcher panel that runs inside the JMRI application framework. 
 
 ## Check versions
 
-- Read the versions in `cats/common/VersionList.java`: `CATS_VERSION`, `DESIGNER_VERSION` and `STATUS_VERSION`.
+- Get the version you run from the log line `CATS version ...` or the About box. Do not go by the download's name: the zip published as release 3.2 reports 3.1, dated July 3, 2026.
+- Get the version of the source you read from `cats/common/VersionList.java`: `CATS_VERSION`, `DESIGNER_VERSION` and `STATUS_VERSION`. The source can be newer or older than the jar, so compare the two before you trust a detail from the source.
 - Do not assume a supported JMRI range from the source. It declares none, and CATS makes no JMRI version check at startup.
-- Get the range from the notes for your CATS release, and retest after every JMRI upgrade. The startup splash names the JMRI version and the log names the CATS version.
+- Get the range from the notes for your CATS release, and retest after every JMRI upgrade. The startup splash names the JMRI version.
 - Use Java 11 or later. The launcher `Cats.sh` runs JMRI's Java version check before it starts CATS. On macOS it searches for Java 11 to 17.
 - Expect only a warning for a panel whose `VERSION` attribute falls outside 0.07 to `DESIGNER_VERSION`. Treat that warning as a real format question: CATS still tries to load the file.
 
@@ -198,4 +199,4 @@ Why:
 - JMRI's store writes every head in the signal head manager, not only those you defined.
 - CATS's `HWSignalHead` and `SWSignalHead` store with class names under `cats.jmri.configurexml`, which exist only in `cats.jar`. The saved table file then depends on CATS.
 
-Checked against: CATS source (bitbucket.org/Kb0oys/cats) commit e18ac2729877df4fd3a13b092796b86769af5f66 (CATS_VERSION 3.1.2b, DESIGNER_VERSION 3.1). The published source can trail the released zip, so compare versions first. Also checked against JMRI source commit bd71f7f25b38e55107cc049b957385de97ad6951 (5.17.4-SNAPSHOT, partial checkout).
+Checked against: CATS source (bitbucket.org/Kb0oys/cats) commit e18ac2729877df4fd3a13b092796b86769af5f66 (CATS_VERSION 3.1.2b, DESIGNER_VERSION 3.1). That source is newer than the jar in the release 3.2 zip, which reports 3.1. The claims here that rest on code changed around that release were also checked in the commits before and after the jar's build date (7f80e03 and d63e720). Also checked against JMRI source commit bd71f7f25b38e55107cc049b957385de97ad6951 (5.17.4-SNAPSHOT, partial checkout).
