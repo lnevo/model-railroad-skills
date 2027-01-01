@@ -21,6 +21,11 @@ short_name = "{short_name}"     # printed at the top left of each card when ther
 logo = ""                  # a square PNG beside this file, e.g. "logo.png"; it takes the short name's place
 form = "Form CC-1    Rev A" # small print at the foot of each card
 
+[icons]                    # your own PNG beside each line of a card; empty uses the plugin's icon
+road_name = ""
+road_number = ""
+description = ""
+
 [sheet]
 preset = "poker-3x3"       # nine 2.5 x 3.5 in cards on US Letter; see the printing reference
 
@@ -59,6 +64,7 @@ default_type = "Diesel"
 
 DEFAULTS: dict = {
     "railroad": {"name": "My Railroad", "short_name": "MRR", "logo": "", "form": "Form CC-1    Rev A"},
+    "icons": {"road_name": "", "road_number": "", "description": ""},
     "sheet": {"preset": "poker-3x3"},
     "roads": {"known": [], "display": {}, "aliases": {}, "context": {}},
     "car_types": {"aliases": {"Boxcar": "Box Car", "Flatcar": "Flat Car", "Tank": "Tank Car", "Coal": "Hopper"}},
@@ -96,6 +102,7 @@ class Config:
     short_name: str
     logo: Path | None
     form: str
+    icons: dict[str, Path]  # field -> the railroad's own icon, where it has one
     sheet: dict
     known_roads: tuple[str, ...]
     road_display: dict[str, str]
@@ -178,8 +185,12 @@ def from_dict(data: dict, root: Path) -> Config:
         rules.append(DescriptionRule(rule["type"], rule["label"], tuple(rule.get("classes", ())),
                                      tuple(w.lower() for w in rule.get("words", ()))))
     logo = (root / rr["logo"]) if rr["logo"] else None
+    for name, path in raw["icons"].items():
+        if not isinstance(path, str):
+            raise SystemExit(f"{FILE_NAME}: icons.{name} must be the path of a picture")
     return Config(
         root=root, railroad_name=rr["name"], short_name=rr["short_name"], logo=logo, form=rr["form"],
+        icons={name: root / path for name, path in raw["icons"].items() if path},
         sheet=dict(raw["sheet"]), known_roads=tuple(roads["known"]), road_display=dict(roads["display"]),
         road_aliases=dict(roads["aliases"]), road_context=dict(roads["context"]),
         car_type_aliases=dict(types["aliases"]), descriptions=tuple(rules),
