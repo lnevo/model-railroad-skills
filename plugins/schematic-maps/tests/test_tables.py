@@ -3,6 +3,9 @@ import contextlib
 import functools
 import io
 import json
+import os
+import shutil
+import subprocess
 import unittest
 import unittest.mock
 import xml.etree.ElementTree as ET
@@ -10,9 +13,13 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import helpers
-from schematic import cli, jmri_xml, sheet, tables
+import xover_legs
+from schematic import cli, jmri_xml, sheet, slots, tables, tables_panel
 from schematic.core import SchematicError
 from schematic.signal_systems import KINDS, SYSTEMS
+
+JMRI = Path("/Applications/JMRI/xml")
+SCHEMA = JMRI / "schema/layout-5-5-5.xsd"
 
 
 @functools.cache
@@ -26,7 +33,7 @@ def facts(**changed):
 
 
 def made(**changed):
-    return tables.tables(plan(), facts(**changed))
+    return tables.tables(plan(), facts(**changed))[0]
 
 
 def by_user(root, section, *tags):
@@ -116,6 +123,64 @@ class Signals(unittest.TestCase):
         masts = by_user(made(signal_system="BNSF-1996"), "signalmasts", "signalmast", "virtualsignalmast")
         off = {n: [a.text for a in m.iter("disabledAspect")] for n, m in masts.items()}
         self.assertEqual((off["Mast 5"], off["Bumper 8 Spur"], off["Mast 2R"]), (["Restricting"], ["Restricting"], []))
+
+
+class Panel(unittest.TestCase):
+    """The Layout Editor panel of the same file, as JMRI reads it."""
+
+    def test_it_binds_every_block_turnout_and_mast(self):
+        root = made()
+        panels = root.findall("LayoutEditor")
+        self.assertEqual([p.get("name") for p in panels], ["Pine Hollow & Eastern"])
+        tracks = panels[0].findall("layoutturnout") + panels[0].findall("tracksegment")
+        blocks = {t.get(k) for t in tracks for k in ("blockname", "blockbname", "blockcname", "blockdname")} - {None}
+        self.assertEqual(blocks, set(by_user(root, "layoutblocks", "layoutblock")))
+        self.assertEqual({t.get("turnoutname") for t in panels[0].findall("layoutturnout")},
+                         set(by_user(root, "turnouts", "turnout")))
+        masts = set(by_user(root, "signalmasts", "signalmast", "virtualsignalmast"))
+        self.assertEqual({m["mast"] for m in slots.Index(panels[0]).masts()}, masts)
+        hidden = {m.get("signalmast"): m.get("hidden") == "yes" for m in panels[0].findall("signalmasticon")}
+        self.assertEqual(hidden, {m: m.startswith("Bumper ") for m in masts})
+
+    def test_a_mast_of_each_kind_is_in_its_slot_with_any_system(self):
+        want = {"Mast 2R": ("turnout", "Track Summit", ["OS 1"]),       # the helix, one block on both levels
+                "Mast 3LB": ("turnout", "Track 2-6 2", ["OS 2"]),
+                "Mast 7LA": ("turnout", "Track 3-6 1", ["OS 6b"]),      # a corner of the double crossover
+                "Mast 12LB": ("turnout", "OS 12", ["OS 11"]),           # a short link, part of an OS block
+                "Mast 5": ("anchor", "Track 5 Loop 2", ["Track 5 Loop 1"]),
+                "Bumper 8 Spur": ("end bumper", "Track 8 Spur", [])}
+        for system in SYSTEMS:
+            with self.subTest(system):
+                got = {m["mast"]: (m["kind"], m["facing"], list(m["protects"]))
+                       for m in slots.Index(made(signal_system=system).find("LayoutEditor")).masts()}
+                self.assertEqual({m: got[m] for m in want}, want)
+
+    def test_two_switches_of_one_number_are_one_turnout(self):
+        """Crossover 3 is drawn as one; the halves of 5, without their letters, as two turnouts of one name."""
+        with TemporaryDirectory() as folder:
+            graph, facts_file, out = (Path(folder) / n for n in ("graph.json", "x.plan_overrides.json", "tables.xml"))
+            graph.write_text(json.dumps(xover_legs.graph({"X5A": "5", "X5B": "5"})))
+            facts_file.write_text(json.dumps({"_layer": 1, "train_cm": 100}))
+            tables.write(graph, "x", folder, out)
+            root = ET.parse(out).getroot()
+        drawn = [t.get("turnoutname") for t in root.find("LayoutEditor").findall("layoutturnout")]
+        self.assertEqual(sorted(drawn), ["Switch 3", "Switch 5", "Switch 5"])
+        self.assertEqual(set(by_user(root, "turnouts", "turnout")), set(drawn))
+
+    def test_it_has_the_plan_s_name_when_the_sheet_has_no_title(self):
+        opts = sheet.options("example", helpers.data_with_signals(), preferences=False)
+        self.assertEqual(tables_panel.title_of(opts, "example"), "example")
+
+    @unittest.skipUnless(SCHEMA.exists() and shutil.which("xmllint"), "needs JMRI and xmllint")
+    def test_the_file_is_valid_by_jmri_s_schema(self):
+        with TemporaryDirectory() as folder:
+            out, catalog = Path(folder) / "tables.xml", Path(folder) / "catalog.xml"
+            out.write_bytes(tables.text(made()))
+            catalog.write_text('<catalog xmlns="urn:oasis:names:tc:entity:xmlns:xml:catalog"><rewriteURI '      # no network
+                               f'uriStartString="http://jmri.org/xml/" rewritePrefix="{JMRI.as_uri()}/"/></catalog>')
+            got = subprocess.run(["xmllint", "--nonet", "--noout", "--schema", str(SCHEMA), str(out)],
+                                 capture_output=True, text=True, env=dict(os.environ, XML_CATALOG_FILES=str(catalog)))
+            self.assertEqual(got.returncode, 0, got.stderr)
 
 
 class Command(unittest.TestCase):

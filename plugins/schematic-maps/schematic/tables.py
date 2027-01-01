@@ -1,7 +1,8 @@
-"""The JMRI tables of one plan: its blocks, turnouts, sensors, signal heads and masts, from the plan and the owner's facts.
+"""The JMRI tables and panel of one plan: its blocks, turnouts, sensors, signal heads and masts, from the plan and the
+owner's facts.
 
-read_plan() solves the plan and runs the block and mast rules on it. tables() names the beans and writes them with
-jmri_xml. The facts are keys of the plan overrides:
+read_plan() solves the plan and runs the block and mast rules on it. tables() names the beans, writes them with jmri_xml
+and adds the Layout Editor panel bound to them (tables_panel). The facts are keys of the plan overrides:
 
     "train_cm": 150                                 the longest train, in cm of the plan; always needed
     "interlockings": {"1": "West", ...}             left out, propose's
@@ -28,9 +29,10 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from . import block_layer, direction_breaks, jmri_sml, jmri_xml, le, mast_plan, mileposts, plan_tracks, propose, sheet
+from . import (block_layer, direction_breaks, jmri_sml, jmri_xml, le, mast_plan, mileposts, plan_tracks, propose, sheet,
+               tables_panel)
 from .cats_devices import split_system_name
-from .core import JUNCTION, SchematicError, number_order, switch_number, xover_names
+from .core import SchematicError, number_order, xover_names
 from .jmri_xml import SectionKey, sub
 from .mast_rule import Drawn, Rules, home_masts, home_posts
 from .signal_systems import HIDDEN, SYSTEMS, System
@@ -59,12 +61,13 @@ class Facts(NamedTuple):
 
 
 class Plan(NamedTuple):
-    """A solved plan: its `switches` by number, its `blocks` {name: cm}, its `masts`, and the `log` of what was
-    proposed and what could not be drawn."""
+    """A solved plan: its `switches` by number, its `blocks` {name: cm}, its `masts`, the `log` of what was
+    proposed and what could not be drawn, and the `drawing` its panel is made from."""
     switches: list[str]
     blocks: dict[str, float]
     masts: mast_plan.MastPlan
     log: list[str]
+    drawing: tables_panel.Drawing
 
 
 # ---------------------------------------------------------------- the plan
@@ -111,11 +114,6 @@ def train_cm(opts: Mapping[str, Any]) -> float:
     return float(cm)
 
 
-def bumper_name(block: str) -> str:
-    """The name of the hidden mast at the buffer stop of `block`."""
-    return f"Bumper {block.removeprefix('Track ')}"
-
-
 def read_plan(graph: str | Path, name: str, data: str | Path) -> Plan:
     """The blocks and masts of plan graph `graph`, whose layer files in `data` are `name`'s."""
     opts = sheet.options(name, data, preferences=False)
@@ -132,20 +130,22 @@ def read_plan(graph: str | Path, name: str, data: str | Path) -> Plan:
     drawn = Drawn(bands, joined, found, levels, _rails(g, opts, bands))
     _name_helixes(drawn, mileposts.helix_lengths([g], opts.get("helix_length_in"))[1])
     block_layer.name_tracks(found)
-    switches = {n: d for _t, band, _o in bands for n, d in band["nodes"].items() if d["kind"] in JUNCTION}
-    corners = {switch_number(d.get("label") or n): {leg: b for leg, b in xover_names(d, n).items() if leg != "X"}
-               for n, d in switches.items() if d["kind"] == "dx"}
+    numbers = [tables_panel.switches(band) for _t, band, _o in bands]
+    corners = {number: {leg: b for leg, b in xover_names(band["nodes"][n], n).items() if leg != "X"}
+               for (_t, band, _o), got in zip(bands, numbers) for n, number in got.items()
+               if band["nodes"][n]["kind"] == "dx"}
     rules = Rules(asked.interlockings, long_cm, corners)
     home = home_masts(drawn, rules)
     layer = block_layer.layer(bands, found, levels, corners=corners, posts=home_posts(home))
     naming = mast_plan.Naming(dict.fromkeys(levels.values(), mast_plan.Line()), opts.get("scale_ratio") or HO,
-                              bumper_name)
+                              tables_panel.bumper_name)
     masts = mast_plan.plan(drawn, rules, layer, naming, home=home)
     blocks = {b: cm for b, cm in layer.cm.items() if b.removeprefix("OS ") not in corners}
     for part in layer.parts.values():
         blocks[part["part_of"]] += part["cm"]
-    return Plan(sorted({switch_number(d.get("label") or n) for n, d in switches.items()}, key=number_order), blocks,
-                masts, [*asked.log, *lost])
+    panel = tables_panel.Drawing(drawing.bands, layer, drawing.opts, tables_panel.title_of(drawing.opts, name))
+    return Plan(sorted({number for got in numbers for number in got.values()}, key=number_order), blocks, masts,
+                [*asked.log, *lost], panel)
 
 
 # ---------------------------------------------------------------- the owner's facts
@@ -223,7 +223,7 @@ class _Sensors:
 
 def _turnouts(plan: Plan, facts: Facts, beans: Beans, sensors: _Sensors) -> None:
     for number in plan.switches:
-        system, user = facts.turnouts.get(number, f"IT:SWITCH:{key_of(number)}"), f"Switch {number}"
+        system, user = facts.turnouts.get(number, f"IT:SWITCH:{key_of(number)}"), tables_panel.turnout_name(number)
         feedback = [sensors.add(name, f"{user} {state}", f"Active when switch {number} is {state}",
                                 f"devices feedback {number}")
                     for name, state in zip(facts.feedback.get(number, ()), ("thrown", "closed"))]
@@ -254,16 +254,18 @@ def _masts(masts: mast_plan.MastPlan, system: System, beans: Beans) -> None:
         for i, head in enumerate(heads, 1):
             user = f"Head {mast}" + (f" {i}" if kind_of.heads > 1 else "")
             beans.setdefault(jmri_xml.HEADS, []).append(
-                jmri_xml.bean("signalhead", {"class": jmri_xml.VIRTUAL_HEAD_CLASS}, head, user, f"On Mast {mast}"))
+                jmri_xml.bean("signalhead", {"class": jmri_xml.VIRTUAL_HEAD_CLASS}, head, user,
+                              f"On {tables_panel.mast_name(mast)}"))
         name = f"IF$shsm:{system.folder}:{kind_of.name}" + "".join(f"({h})" for h in heads)
-        beans.setdefault(jmri_xml.MASTS, []).append(jmri_xml.mast_bean(name, f"Mast {mast}", comment, kind_of.off))
+        beans.setdefault(jmri_xml.MASTS, []).append(
+            jmri_xml.mast_bean(name, tables_panel.mast_name(mast), comment, kind_of.off))
 
     for m in masts["home"]:
         signal(m["name"], m["kind"], f"Home signal at switch {m['switch']}, {m['cp'] or 'spur'}; read {m['dir']}bound, "
                                      f"from {m['track']}")
     for x in masts["intermediates"]:
-        signal(x["name"], "one-searchlight", f"Intermediate at milepost {x['milepost']:.2f}; read {x['dir']}bound, from "
-                                             f"{x['facing']}")
+        signal(x["name"], tables_panel.INTERMEDIATE,
+               f"Intermediate at milepost {x['milepost']:.2f}; read {x['dir']}bound, from {x['facing']}")
     hidden = system.masts[HIDDEN]
     for i, v in enumerate(masts["virtual"], 1):
         beans.setdefault(jmri_xml.MASTS, []).append(jmri_xml.mast_bean(
@@ -311,8 +313,8 @@ def _document(sections: Iterable[SectionKey], thrown: str) -> ET.Element:
     return root
 
 
-def tables(plan: Plan, facts: Facts) -> ET.Element:
-    """The root of the tables file of `plan`: its beans, no panel and no Signal Mast Logic."""
+def tables(plan: Plan, facts: Facts) -> tuple[ET.Element, list[str]]:
+    """(the root of the tables file of `plan`: its beans and its panel, no Signal Mast Logic; notes on the panel)."""
     beans: Beans = {}
     sensors = _Sensors(beans, facts)
     _turnouts(plan, facts, beans, sensors)
@@ -330,7 +332,9 @@ def tables(plan: Plan, facts: Facts) -> ET.Element:
     if actions := _start_actions(beans):
         jmri_xml.start_logixng(root, actions, STARTUP)
     jmri_xml.check_names(root)
-    return root
+    panel, notes = tables_panel.panel(root, plan.drawing, plan.masts, facts.system)
+    root.append(panel)
+    return root, notes
 
 
 def merge_logic(root: ET.Element, path: str | Path) -> list[str]:
@@ -354,13 +358,14 @@ def text(root: ET.Element) -> bytes:
 
 
 def summary(root: ET.Element) -> str:
-    """How many beans of each kind `root` holds."""
+    """How many beans of each kind `root` holds, and its panel."""
     masts = jmri_xml.masts(root)
     hidden = sum(m.tag == "virtualsignalmast" for m in masts)
     counts = [(len(jmri_xml.beans(root, f"{kind}s", kind)), kind) for kind in ("turnout", "sensor", "layoutblock",
                                                                             "signalhead", "signalmastlogic")]
     given = ", ".join(f"{n} {kind}s" for n, kind in counts)
-    return f"{given.replace('layoutblock', 'block')}, {len(masts)} signalmasts ({hidden} hidden)"
+    return (f"{given.replace('layoutblock', 'block')}, {len(masts)} signalmasts ({hidden} hidden), panel "
+            f"{root.find('LayoutEditor').get('name')!r}")
 
 
 def write(graph: str | Path, name: str, data: str | Path, out: str | Path, logic: str | Path | None = None) -> list[str]:
@@ -368,8 +373,8 @@ def write(graph: str | Path, name: str, data: str | Path, out: str | Path, logic
     owner."""
     plan = read_plan(graph, name, data)
     facts = read_facts(sheet.options(name, data, preferences=False), plan)
-    root = tables(plan, facts)
-    log = [*plan.log]
+    root, notes = tables(plan, facts)
+    log = [*plan.log, *notes]
     if logic:
         if gaps := merge_logic(root, logic):
             log.append(f"no Signal Mast Logic for {', '.join(gaps)}: run JMRI's discovery again")
