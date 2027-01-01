@@ -71,6 +71,12 @@ class ExampleTracks(unittest.TestCase):
         self.assertTrue(got["Track 5 Loop"]["loop"])
         over = got["Track 4-21"]                # cut by the connectors between the two levels
         self.assertEqual((over["plan_ends"], over["trial"]), (("21A", "4B"), ["Track e10"]))
+        self.assertEqual(over["cm"], 196.0)     # both pieces
+        ends = plan_tracks.leg_ends(got.values())
+        upper, lower = (next(i for i, (_t, b, _o) in enumerate(self.bands) if n in b["nodes"]) for n in ("U1", "S4"))
+        self.assertEqual((ends[(upper, "U1", "A")], ends[(lower, "S4", "B")]),
+                         ((over, ("sw", "4")), (over, ("sw", "21"))))
+        self.assertIs(plan_tracks.by_leg(got.values())[(lower, "S4", "B")], over)
         band, node = over["band"], next(n for n, _p in over["legs"] if n.startswith("LINK"))
         self.assertEqual(plan_tracks.end_label(self.bands, self.joined, band, node), "4")
 

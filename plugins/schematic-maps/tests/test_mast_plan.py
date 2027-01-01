@@ -46,7 +46,7 @@ class Example(unittest.TestCase):
     def test_a_virtual_mast_at_each_buffer_stop_a_route_reaches_first(self):
         got = self.plan()["virtual"]
         self.assertEqual([(m["name"], m["dir"], m["needed_by"]) for m in got], [
-            ("End of 8 Spur", "west", ["5L", "22L"]), ("End of 11 Spur", "east", ["2R"]),
+            ("End of 8 Spur", "west", ["5LA", "5LB"]), ("End of 11 Spur", "east", ["2R"]),
             ("End of 12 Spur", "east", ["2R"]), ("End of 13 Spur 1", "east", ["2R"]),
             ("End of 13 Spur 2", "east", ["2R"]), ("End of 21 Spur", "east", ["22R"]),
             ("End of 22 Spur", "east", ["23R"])])

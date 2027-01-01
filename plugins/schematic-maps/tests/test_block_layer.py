@@ -65,7 +65,7 @@ class Example(Sheet):
                          "the rule: under 70 cm between two switches, so in the lower-numbered switch's OS block")
 
     def test_a_link_cut_by_a_connector_stops(self):
-        self.stops("Track 4-21 is under 100 cm, a link, and cut by a connector on 'Lower level'", link_cm=100.0,
+        self.stops("Track 4-21 is under 200 cm, a link, and cut by a connector on 'Lower level'", link_cm=200.0,
                    corners=CORNERS)
 
     def test_a_mast_at_a_links_end_puts_the_boundary_at_the_mast(self):
