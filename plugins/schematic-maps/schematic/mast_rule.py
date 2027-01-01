@@ -8,9 +8,10 @@ exceptions (block_overrides.mast_exceptions) leave a home mast out, or put an ex
 
 A mast is named by its switch number plus one and L or R: L where it is read by a westbound train, R by an eastbound
 one. Two of one number and letter take A and B in the plan order of the tracks they face (plan_tracks.letter_order). It
-has two heads where a route it governs can still diverge inside the interlocking, and is high (searchlight) on running
-track, a dwarf (low) elsewhere. Running track is the main route, a track that joins two interlockings (running_tracks),
-and what the owner adds. `kind` is the JMRI `basic` appearance: only the two-head ones show a diverging aspect there.
+has two heads where a route it governs can still diverge inside the interlocking, or past a mast left out that would
+have two, and is high (searchlight) on running track, a dwarf (low) elsewhere. Running track is the main route, a track
+that joins two interlockings (running_tracks), and what the owner adds. `kind` is the JMRI `basic` appearance: only the
+two-head ones show a diverging aspect there.
 """
 from __future__ import annotations
 
@@ -21,7 +22,7 @@ from typing import Any, NamedTuple, NotRequired, TypedDict
 from .block_layer import LOOP_HALF, half_name
 from .block_overrides import MastExceptions
 from .core import JUNCTION, TAU, SchematicError, number_order, switch_number
-from .mast_routes import facing_on_route
+from .mast_routes import facing_on_route, legs_passed
 from .plan_tracks import (Band, Bands, End, Joined, Leg, LegKey, Levels, Track, TrackEnd, by_leg, far_leg, leg_ends,
                           leg_keys, letter_order, strands_at)
 
@@ -192,6 +193,7 @@ def home_masts(drawn: Drawn, rules: Rules) -> list[HomeMast]:
     ends = leg_ends(drawn.found)
     running = running_names(drawn, rules)
     out: list[HomeMast] = []
+    left_out: list[HomeMast] = []
     order: dict[LegKey, LetterOrder] = {}
     for bi, (title, band, _o) in enumerate(bands):
         if title not in drawn.levels:
@@ -205,12 +207,22 @@ def home_masts(drawn: Drawn, rules: Rules) -> list[HomeMast]:
                     continue
                 spot = LegSpot(drawn.levels[title], bi, n, p, sid, srow.get(sid, 0), TAU[p] * rail[n] == 1)
                 got = leg_mast(spot, d, ends[(bi, n, p)], rules, running)
-                if got is not None:
+                if got is None:
+                    continue
+                if (ends[(bi, n, p)][0]["name"], got[0]["switch"]) in rules.given.no_home:
+                    left_out.append(got[0])
+                else:
                     out.append(got[0])
                     order[(bi, n, p)] = got[1]
     letter_masts(out, order)
-    for m in out:
+    for m in (*out, *left_out):
         if m["heads"] == 1 and facing_on_route(bands[m["band"]][1], m["node"], m["leg"], rules.cp_of, rules.long_cm):
+            m["heads"] = 2
+    diverging = {(m["band"], m["node"], m["leg"]) for m in left_out if m["heads"] == 2}
+    posts = mast_legs(out)
+    for m in out:
+        if m["heads"] == 1 and diverging and diverging & legs_passed(bands, (m["band"], m["node"], m["leg"]), posts,
+                                                                     drawn.joined):
             m["heads"] = 2
         m["kind"] = f"{'two' if m['heads'] == 2 else 'one'}-{'searchlight' if m['running'] else 'low'}"
     return out
@@ -226,14 +238,13 @@ def rail_of(drawn: Drawn, bi: int) -> Mapping[str, int]:
 def leg_mast(spot: LegSpot, d: Mapping[str, Any], hit: TrackEnd, rules: Rules,
              running: set[str]) -> tuple[HomeMast, LetterOrder] | None:
     """The home mast at switch leg `spot` (switch node `d`, the track `hit` leaving it) with its letter order, or None
-    where the rule puts none. `running`: running_names'."""
+    where the rule puts none; one the owner leaves out is given too. `running`: running_names'."""
     t, (kind, far) = hit
     number, p = switch_number(d["label"]), spot.leg
     cp = rules.cp_of.get(number)
-    if (t["name"], number) in rules.given.no_home:
-        return None
     if t["name"] in rules.given.exit_dwarfs:
-        return _home_mast(spot, cp or "", number, 1, track=t["name"]), letter_order(t, 0, p)
+        return (_home_mast(spot, cp or "", number, 1, track=t["name"], protects=_corner(d, number, p, rules)),
+                letter_order(t, 0, p))
     if cp is None:
         return None
     loop = t["loop"] and (kind, far) == ("sw", number)          # comes back to this switch
@@ -248,15 +259,19 @@ def leg_mast(spot: LegSpot, d: Mapping[str, Any], hit: TrackEnd, rules: Rules,
     if t["name"] in rules.split:                # half 1 at the lower-numbered switch, as block_layer.loop_halves
         low = min((v for k, v in t["ends"] if k == "sw" and v is not None), key=number_order)
         split_half = 1 if number == low else 2
-    corner = ""
-    if d["kind"] == "dx":
-        corner = rules.corners.get(number, {}).get(p, "")
-        if not corner:
-            raise SchematicError(f"double crossover {number}: no corner block given for leg {p}")
     mast = _home_mast(spot, cp, number, 2 if p == "A" or d["kind"] == "dx" else 1,
-                      track=half_name(t["name"], half or split_half or None), half=half, protects=corner,
-                      running=t["main"] or t["name"] in running)
+                      track=half_name(t["name"], half or split_half or None), half=half,
+                      protects=_corner(d, number, p, rules), running=t["main"] or t["name"] in running)
     return mast, letter_order(t, half, p)
+
+
+def _corner(d: Mapping[str, Any], number: str, leg: str, rules: Rules) -> str:
+    """The corner block at leg `leg` of switch node `d`, numbered `number`: "" where it is no double crossover."""
+    if d["kind"] != "dx":
+        return ""
+    if not (corner := rules.corners.get(number, {}).get(leg, "")):
+        raise SchematicError(f"double crossover {number}: no corner block given for leg {leg}")
+    return corner
 
 
 def _home_mast(spot: LegSpot, cp: str, switch: str, heads: int, *, track: str, half: int = 0, protects: str = "",

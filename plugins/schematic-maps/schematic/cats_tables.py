@@ -37,7 +37,9 @@ def bindings(root: ET.Element, drawing: tables_panel.Drawing, masts: MastPlan,
     turnouts = {jmri_xml.user_name(t): jmri_xml.system_name(t) for t in jmri_xml.beans(root, "turnouts", "turnout")}
     for bi, (_title, band, _o) in enumerate(drawing.bands):
         got = drawing.layer.bands[bi]
-        out["tracks"].update({sid: blocks[0] for sid, blocks in got["blocks"].items()})
+        own = drawing.layer.tracks          # a track with a piece in a switch's block is drawn in its own
+        out["tracks"].update({sid: next((b for b in blocks if b in own), blocks[0])
+                              for sid, blocks in got["blocks"].items()})
         closed = _closed_legs(band)
         for n, number in tables_panel.switches(band).items():
             label = str(band["nodes"][n].get("label") or "")
