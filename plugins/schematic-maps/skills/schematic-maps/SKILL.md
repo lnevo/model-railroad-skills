@@ -101,6 +101,8 @@ Settings that are tuning, not per-switch hints: `ladder_link_max_cm` (40) and `l
 
 `schematic tables graph.json NAME tables.xml --data folder` writes one file for stock JMRI: the blocks, turnouts, sensors, signal heads and masts, and the Layout Editor panel bound to them. Ask the reader for the longest train, how the turnouts and detectors are connected (each JMRI connection's prefix and kind, and the system names), and the signal system, telling them each one's limits from the README. They go in the plan overrides as `train_cm`, `connections`, `devices` and `signal_system`. Without hardware leave `devices` out: everything is internal. The README has the form.
 
+Then show the reader the blocks and masts it made and ask where the railroad differs: a track wired as part of a switch's block, a folded track wired as two blocks, a signal that is not there, a dwarf at the end of a spur, a track to signal as running track. Each answer is one row of `exceptions` in the plan overrides, with the reader's reason. Tell the reader that a track drawn without a turnback cannot be split.
+
 For a CATS panel on the same devices, add `--cats-bindings b.json` and give that file to `schematic cats --bindings`. Ask the reader who works the signals and save it as `signal_logic`: `jmri` (the default), where JMRI's Signal Mast Logic sets them and CATS only holds them, or `cats`, where CATS sets them. With `cats` discover no Signal Mast Logic and leave out `--logic`, and tell the reader what the signal system cannot show then, from the README's table.
 
 ## Signal Mast Logic
