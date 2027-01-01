@@ -7,6 +7,10 @@ they go comes from the plan they were made from: the block of every track (`trac
 
 `signal_logic` in them says who works the signals, and each mast names its template (cats_templates).
 
+`initial_refresh` has CATS read every device when it loads the panel. JMRI has the tables by then, and CATS otherwise
+hears of a sensor or turnout only when it changes (IOSpec's DeviceMonitor): a train already in a block would not show,
+and CATS could clear a signal into it.
+
 Each route is reported by the turnout's own state in JMRI. That state is its feedback where the tables give it feedback
 sensors, and the last command where not. CATS moves only the points that were clicked when a route has no report, so
 without one a crossover's other half would stay as it was.
@@ -27,8 +31,8 @@ from .signal_systems import System
 def bindings(root: ET.Element, drawing: tables_panel.Drawing, masts: MastPlan,
              system: System, signal_logic: str = cats_templates.LOGICS[0]) -> tuple[dict[str, Any], list[str]]:
     """(the bindings of the tables `root`, made from `drawing` and `masts`; what the owner must know of them)."""
-    out: dict[str, Any] = {"signal_logic": signal_logic, "switches": {}, "blocks": _blocks(root), "tracks": {},
-                           "masts": _masts(drawing, masts, system)}
+    out: dict[str, Any] = {"signal_logic": signal_logic, "initial_refresh": True, "switches": {},
+                           "blocks": _blocks(root), "tracks": {}, "masts": _masts(drawing, masts, system)}
     middles = []
     turnouts = {jmri_xml.user_name(t): jmri_xml.system_name(t) for t in jmri_xml.beans(root, "turnouts", "turnout")}
     for bi, (_title, band, _o) in enumerate(drawing.bands):

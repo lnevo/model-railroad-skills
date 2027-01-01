@@ -128,6 +128,8 @@ class SignalLogic(unittest.TestCase):
                 self.assertEqual(got, used)
 
     def test_a_template_names_an_aspect_and_its_lights_for_every_indication(self):
+        off = dict.fromkeys(cats_templates.TEMPLATES, ())
+        off |= {m.name: m.off for system in SYSTEMS.values() for m in system.masts.values()}    # JMRI refuses these
         for logic in cats_templates.LOGICS:
             for el in cats_templates.signal_templates(cats_templates.TEMPLATES, logic):
                 with self.subTest(el.get("TEMPLATENAME"), logic=logic):
@@ -135,8 +137,9 @@ class SignalLogic(unittest.TestCase):
                     self.assertEqual(colours.pop("HOLD_ONLY", None), "true" if logic == "jmri" else None)
                     colours.pop("ADVANCE", None)
                     self.assertEqual(len(colours), 30)
-                    self.assertEqual({el.get(tag) for tag in colours} - ({None} if logic == "jmri" else set()),
-                                     set(cats_templates.TEMPLATES[el.get("TEMPLATENAME")].looks))
+                    name, jmri = el.get("TEMPLATENAME"), logic == "jmri"
+                    self.assertEqual({el.get(tag) for tag in colours} - ({None} if jmri else set()),
+                                     set(cats_templates.TEMPLATES[name].looks) - set(off[name] if jmri else ()))
                     self.assertEqual({len(c.split("|")) for c in colours.values()}, {int(el.get("TEMPLATEHEADS"))})
                     self.assertEqual((el.get("R281") == "Stop", el.get("R292")), (False, "Stop"))
 
@@ -214,6 +217,7 @@ class Command(unittest.TestCase):
         held = {e.get("TEMPLATENAME"): int(e.get("TEMPLATEHEADS")) for e in doc.iter("SIGNALTEMPLATE")}
         self.assertEqual(held, {"single": 1, "double": 2})
         self.assertEqual({e.get("HOLD_ONLY") for e in doc.iter("ASPECTMAP")}, {"true"})
+        self.assertIsNotNone(doc.find("REFRESHTAG"))
         self.assertEqual({e.text for e in doc.iter("PHYSIGNAL")}, set(held))
         self.assertIn("bound: 36 block sensors, 15 switch points, 22 masts", out.getvalue())
 
