@@ -1,0 +1,67 @@
+"""The signal systems a railroad can choose from, as data: which JMRI mast type stands for each kind of mast the rules
+place, and what JMRI must be told for the system to work.
+
+A system is one entry of SYSTEMS. Its `folder` is JMRI's (xml/signals/<folder>); `masts` has a MastType for each kind of
+mast_rule's masts and for HIDDEN, the virtual mast at a buffer stop; `thrown` is the speed JMRI gives a thrown turnout by
+default, which its logic picks the aspects by; `limit` says what the system cannot show. To add another of JMRI's systems,
+add an entry: the mast types are the appearance-<name>.xml files of its folder.
+"""
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import NamedTuple
+
+HIDDEN = "hidden"
+KINDS = ("one-searchlight", "one-low", "two-searchlight", "two-low", HIDDEN)   # mast_rule's `kind`, and the hidden one
+
+
+class MastType(NamedTuple):
+    """A mast type of a JMRI signal system: its `name`, how many signal `heads` it is built on, and the aspects that
+    must be turned `off` on every mast of it."""
+    name: str
+    heads: int
+    off: tuple[str, ...] = ()
+
+
+class System(NamedTuple):
+    folder: str
+    masts: Mapping[str, MastType]
+    thrown: str
+    limit: str
+
+
+def _masts(high: MastType, dwarf: MastType, high_two: MastType, dwarf_two: MastType) -> dict[str, MastType]:
+    """The five kinds, with a hidden mast of the one-head dwarf's type."""
+    return dict(zip(KINDS, (high, dwarf, high_two, dwarf_two, dwarf)))
+
+
+_SL_1A = MastType("SL-1A", 1, ("Restricting",))     # left on, a diverging route to a clear signal shows Restricting
+_SL_2A = MastType("SL-2A", 2)
+
+SYSTEMS: dict[str, System] = {
+    "basic": System(
+        "basic",
+        _masts(MastType("one-searchlight", 1), MastType("one-low", 1), MastType("two-searchlight", 2),
+               MastType("two-low", 2)),
+        "Restricted",
+        "A signal gives no warning that the next one shows Approach or a diverging route."),
+    "CSX-1998": System(
+        "CSX-1998",
+        _masts(MastType("CLS-3-hi", 1), MastType("CLS-3-lo", 1), MastType("CLS-3-3-hi", 2), MastType("CLS-3-3-lo", 2)),
+        "Medium",
+        "On two heads a diverging route can show an aspect for a straight one, depending on the next signal. On a "
+        "two-head dwarf a straight route up to a Stop shows a diverging aspect."),
+    "CSX-1998-three-heads": System(
+        "CSX-1998",
+        _masts(MastType("CLS-3-hi", 1), MastType("CLS-3-lo", 1), MastType("CLS-3-3-3-hi", 3),
+               MastType("CLS-3-3-lo", 2)),
+        "Medium",
+        "High masts have three heads where a route can diverge. Dwarfs have two, and these can show a diverging route "
+        "an aspect for a straight one, and a straight route up to a Stop a diverging one."),
+    "BNSF-1996": System(
+        "BNSF-1996",
+        _masts(_SL_1A, _SL_1A, _SL_2A, _SL_2A),
+        "Medium",
+        "JMRI has no dwarf of this system, so a dwarf is drawn as a high signal. Two of its aspects flash, so the "
+        "signal heads must be able to."),
+}

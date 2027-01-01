@@ -99,6 +99,8 @@ Settings that are tuning, not per-switch hints: `ladder_link_max_cm` (40) and `l
 
 `schematic propose graph.json NAME proposed.json --data folder --train-cm 150` proposes `main_route` and `interlockings` from the plan. Ask the reader for the longest train, and, where the plan marks no main track, for the main line's two ends: `--ends WEST EAST`, each a switch or a track end. Show the reader the printed list, save both keys in the plan overrides, and correct them there. A key the overrides already hold is never changed. The names `Interlocking 1`, by the lowest switch, are placeholders for the reader's own. The README has the rules.
 
+`schematic tables graph.json NAME tables.xml --data folder` writes the JMRI tables: blocks, turnouts, sensors, signal heads and masts. Ask the reader for the longest train, how the turnouts and detectors are connected (each JMRI connection's prefix and kind, and the system names), and the signal system, telling them each one's limits from the README. They go in the plan overrides as `train_cm`, `connections`, `devices` and `signal_system`. Without hardware leave `devices` out: everything is internal. The README has the form.
+
 ## Signal Mast Logic
 
 Never write Signal Mast Logic by hand or predict it: JMRI discovers it. `jython/discover_sml.py`, in the plugin folder, does that inside PanelPro once the tables hold the panel, its blocks and its masts. Show the reader its first lines, which list the settings, before running it.

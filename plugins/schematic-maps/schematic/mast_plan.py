@@ -26,7 +26,7 @@ from .block_layer import LOOP_HALF, BandBlocks, Layer
 from .core import JUNCTION, TAU, SchematicError, crossover_halves, number_order, switch_number
 from .mast_routes import approach_unsignalled, route_ends
 from .mast_rule import Drawn, HomeMast, Rules, home_masts, mast_legs, rail_of, running_names
-from .mileposts import MILE_IN
+from .mileposts import MILE_IN, edge_of
 from .plan_tracks import Band, Bands, Joined, Leg, Track, by_leg, end_leg, end_order, runs
 
 CM_PER_IN = 2.54
@@ -171,12 +171,19 @@ def run_blocks(band: Band, blocks: BandBlocks) -> list[BlockRun]:
 
 
 def node_mileposts(band: Band) -> dict[str, float]:
-    """{node: milepost} of every node the band's milepost count reaches (band["mp"]: strand -> (start node, start
-    milepost, length in miles, end node)); none on a sheet without mileposts."""
+    """{node: milepost} of every node the band's milepost count reaches (band["mp"]: plan edge -> (the node it is
+    counted from, the count there, its length in miles, its `u` node)); none on a sheet without mileposts."""
     out: dict[str, float] = {}
-    for start, mp, length, end in (band.get("mp") or {}).values():
+    if not (count := band.get("mp")):
+        return out
+    for start, mp, length, u in count.values():
         out.setdefault(start, mp)
-        out.setdefault(end, mp + length)
+        out.setdefault(u, mp + length)
+    for sid, st in band["strands"].items():             # a far end that is not `u`, where nothing is counted on from it
+        if (row := count.get(edge_of(band, sid))) is not None:
+            for n, _leg in (st["src"], st["dst"]):
+                if band["nodes"].get(n, {}).get("kind") in JUNCTION:
+                    out.setdefault(n, row[1] + row[2])
     return out
 
 

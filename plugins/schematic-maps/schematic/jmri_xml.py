@@ -30,6 +30,10 @@ SectionKey = tuple[str, "str | None"]  # a section's (tag, class): section_key
 LOGIXNG = "jmri.jmrit.logixng."
 INTERNAL_SENSORS = ("sensors", "jmri.jmrix.internal.configurexml.InternalSensorManagerXml")
 INTERNAL_TURNOUTS = ("turnouts", "jmri.jmrix.internal.configurexml.InternalTurnoutManagerXml")
+MQTT_SENSORS = ("sensors", "jmri.jmrix.mqtt.configurexml.MqttSensorManagerXml")
+MQTT_TURNOUTS = ("turnouts", "jmri.jmrix.mqtt.configurexml.MqttTurnoutManagerXml")
+LCC_SENSORS = ("sensors", "jmri.jmrix.openlcb.configurexml.OlcbSensorManagerXml")
+LCC_TURNOUTS = ("turnouts", "jmri.jmrix.openlcb.configurexml.OlcbTurnoutManagerXml")
 MEMORIES = ("memories", "jmri.managers.configurexml.DefaultMemoryManagerXml")
 HEADS = ("signalheads", "jmri.managers.configurexml.AbstractSignalHeadManagerXml")
 MASTS = ("signalmasts", "jmri.managers.configurexml.DefaultSignalMastManagerXml")
@@ -41,6 +45,7 @@ LOGIXNGS = ("LogixNGs", LOGIXNG + "implementation.configurexml.DefaultLogixNGMan
 CONDITIONALNGS = ("LogixNGConditionalNGs", LOGIXNG + "implementation.configurexml.DefaultConditionalNGManagerXml")
 DIGITAL_ACTIONS = ("LogixNGDigitalActions", LOGIXNG + "implementation.configurexml.DefaultDigitalActionManagerXml")
 
+VIRTUAL_HEAD_CLASS = "jmri.implementation.configurexml.VirtualSignalHeadXml"
 MAST_CLASS = "jmri.implementation.configurexml.SignalHeadSignalMastXml"
 VIRTUAL_MAST_CLASS = "jmri.implementation.configurexml.VirtualSignalMastXml"
 ACTION_CLASS = {"sensor": ("ActionSensor", LOGIXNG + "actions.configurexml.ActionSensorXml"),
@@ -172,9 +177,17 @@ def block_beans(system: str, layout_system: str, user: str, comment: str, length
     return names_only, full, layout
 
 
-def mast_bean(system: str, user: str, comment: str) -> ET.Element:
+def turnout_bean(system: str, user: str, comment: str, feedback: Sequence[str] = ()) -> ET.Element:
+    """A turnout's bean. `feedback` names the sensors that report it: none (DIRECT: it is where it was last sent), one
+    that is active when it is thrown (ONESENSOR), or two, active when it is thrown and when it is closed (TWOSENSOR)."""
+    mode = ("DIRECT", "ONESENSOR", "TWOSENSOR")[len(feedback)]
+    sensors = {f"sensor{i}": name for i, name in enumerate(feedback, 1)}
+    return bean("turnout", {"feedback": mode, **sensors, "inverted": "false", "automate": "Off"}, system, user, comment)
+
+
+def mast_bean(system: str, user: str, comment: str, off: Iterable[str] = ()) -> ET.Element:
     """A mast's bean by its system name: a mast on signal heads (IF$shsm:, never unlit) or a virtual one (IF$vsm:,
-    which may be unlit)."""
+    which may be unlit). `off`: the aspects it must not show."""
     if system.startswith("IF$vsm:"):
         el = bean("virtualsignalmast", {"class": VIRTUAL_MAST_CLASS}, system, user, comment)
         sub(el, "unlit", allowed="yes")
@@ -184,6 +197,10 @@ def mast_bean(system: str, user: str, comment: str) -> ET.Element:
     else:
         raise SchematicError(f"mast {user!r}: system name {system!r} is neither a head mast (IF$shsm:) nor a virtual "
                              "one (IF$vsm:)")
+    if off := list(off):
+        box = sub(el, "disabledAspects")
+        for aspect in off:
+            sub(box, "disabledAspect", aspect)
     return el
 
 
