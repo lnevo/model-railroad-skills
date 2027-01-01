@@ -63,7 +63,7 @@ def solve(g: Graph, opts: Mapping[str, Any], breaks: Sequence[Break], where: str
     """The sense of every switch of `g`, with the input's options `opts` (`main_route`, `left_end`) and the owner's
     `breaks`, from the list `where`. It stops when a loop has no direction with these breaks, when they disagree with
     the main route, and on switches that neither the main route nor `left_end` reaches. `guessed`: nobody gave that main
-    route, and it may run on through a break: `left_end` goes before it, and only its first switch counts."""
+    route, and it may run on through a break: `left_end` goes before it, and without one it must not."""
     tracks = switch_tracks(g)
     sense = orient.colour(g, tracks, break_edges(g, breaks, where))
     if sense is None:
@@ -109,18 +109,18 @@ def _groups(g: Graph, tracks: Sequence[Mapping[str, Any]]) -> list[list[str]]:
 
 
 def _main_east(g: Graph, opts: Mapping[str, Any]) -> Rail:
-    """The senses the main route gives (direction.east) the switches it names, in its order; {} with no main route. East
+    """The senses the main route gives (direction.east) the switches it names; {} with no main route. East
     is carried to the others by the nearest way, which may cross a break."""
     if not opts.get("main_route"):
         return {}
     rail, _conflicts = direction.east(g, opts["main_route"], lambda ref: edits.by_label(g, ref))
-    named = []
+    named = set()
     for ref in (r for hop in opts["main_route"] for r in hop[:2]):
         try:
-            named.append(edits.by_label(g, ref))
-        except SchematicError:
+            named.add(edits.by_label(g, ref))
+        except SchematicError:              # a track or helix, not a switch
             continue
-    return {n: rail[n] for n in dict.fromkeys(named) if n in rail}
+    return {n: way for n, way in rail.items() if n in named}
 
 
 def _west_leg(g: Graph, opts: Mapping[str, Any]) -> tuple[str, str] | None:
@@ -135,10 +135,13 @@ def _west_leg(g: Graph, opts: Mapping[str, Any]) -> tuple[str, str] | None:
 def _sign(group: Sequence[str], sense: Rail, east: Rail, west: tuple[str, str] | None, where: str,
           guessed: bool) -> int:
     """+1 when the group's `sense` has east the railroad's way, -1 when it is the other way round."""
-    votes = {n: sense[n] == east[n] for n in east if n in group}
-    if guessed:
-        votes = {} if west is not None and west[0] in group else dict(list(votes.items())[:1])
+    votes = {n: sense[n] == east[n] for n in group if n in east}
+    if guessed and west is not None and west[0] in group:
+        votes = {}
     if len(set(votes.values())) > 1:
+        if guessed:
+            raise SchematicError(f"{where}: the main line found in the plan turns back at a break, so it does not say which "
+                                 "way is east: give left_end, a named track end on the west, or main_route")
         most = sum(votes.values()) * 2 > len(votes)
         odd = sorted(n for n, v in votes.items() if v != most)
         raise SchematicError(f"{where}: the breaks and the main route disagree on the direction at {odd[:8]}: move a "
