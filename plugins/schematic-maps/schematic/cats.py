@@ -47,8 +47,8 @@ from .cats_px import GRID_PX, TEXT_PX, SIG_PX, LOC_XY, crosses, frill_box, overl
 from .cats_labels import SPILL_RANKS, place_labels
 from .cats_fit import check_fit, faults, parse_fit, parse_size, parse_window, shown, summary
 from .cats_bind import (                                    # bindings file checks; blocks, routes and names
-    DISCIPLINES, SIG_PANTYPES, IOSPEC_KEYS, ROUTE_TAGS, bind_blocks, bind_routes, check_bindings, check_io, check_tracks, label_of,
-    node_of, switch_bindings, check_xover_bindings, check_one_name_per_block)
+    DISCIPLINES, SIG_PANTYPES, IOSPEC_KEYS, ROUTE_TAGS, bind_blocks, bind_routes, check_bindings, check_io, check_tracks,
+    label_of, node_of, switch_bindings, check_xover_bindings, check_one_name_per_block)
 from .cats_masts import (                                   # masts: binding, gantries, spot choice
     SIG_LOCATION, INK_CLEAR, POINT_ZONE, SPOT_COST, SPOT_PER_PX, GANTRY_SHIFT, GANTRY_SPAN, bind_masts, box_gap,
     gantry_look, lamp_way, mast_gap, mast_size, move_gap, move_of, place_mast, points_zones, shift_gaps, spot_costs)

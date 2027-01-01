@@ -84,7 +84,7 @@ def check_bindings(b):
             raise SchematicError(f"{where}: unknown field {', '.join(sorted(unknown))} (fields: {', '.join(allowed)})")
         return {k: v for k, v in obj.items() if not k.startswith("_")}
     b = fields(b, ("switches", "blocks", "masts", "tracks"), "bindings")
-    out = {"switches": {}, "blocks": {}, "masts": {}, "tracks": check_track_names(b.get("tracks") or {})}
+    out = {"switches": {}, "blocks": {}, "masts": {}, "tracks": _track_names(b.get("tracks") or {})}
     section = lambda name: fields(b.get(name) or {}, [k for k in (b.get(name) or {})], f"bindings {name}")
     for key, e in section("switches").items():
         e = fields(e, ("block", "normal", "routes", "label", "corners"), f"switch {key}")
@@ -138,7 +138,7 @@ def check_bindings(b):
     return out
 
 
-def check_track_names(obj):
+def _track_names(obj):
     """The `tracks` of the bindings: text by track id."""
     if not isinstance(obj, dict) or not all(isinstance(v, str) and v.strip() for v in obj.values()):
         raise SchematicError("bindings tracks: give a block name for each track id")

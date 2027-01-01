@@ -34,7 +34,7 @@ def bind_masts(P, bands, masts, chains, turn_bounds, compact=False, gantry=True,
     for name, e in sorted(masts.items()):
         if known[name].get("kind") == "virtual":
             raise SchematicError(f"mast {name} is virtual (Dispatcher only): it is not drawn")
-        hits = placed(bands, name, e["place"], known[name]) if "place" in e else [
+        hits = _placed(bands, name, e["place"], known[name]) if "place" in e else [
                 (bi, sg, spot) for bi, (_, band, o) in enumerate(bands) for sg in o.get("signals") or ()
                 if sg["mast"] == name for spot in [mast_piece(sg, band["strands"], band["nodes"])]
                 if spot is not None and (bi, spot[0]) in chains]
@@ -90,7 +90,7 @@ def bind_masts(P, bands, masts, chains, turn_bounds, compact=False, gantry=True,
                                        template=e.get("template"))
 
 
-def placed(bands, name, place, sg):
+def _placed(bands, name, place, sg):
     """bind_masts' hit for a mast the bindings give a `place`: [(band, sg, (track, cm from `to`, track cm, `to`))]."""
     hits = [(bi, sg, (place["track"], float(place["at"] == "far"), 1.0, place["to"]))
             for bi, (_, band, _o) in enumerate(bands) if place["track"] in band["strands"]]
