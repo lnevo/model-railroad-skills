@@ -3,8 +3,9 @@
 runs() joins the strands of one band through their turnbacks. tracks() lists each track between its ends (switch,
 helix or bumper), following a connector to the band beyond it, so a track cut by one is counted once. track_names()
 names them ("Track <a>-<b>", "Track <n> Spur", "Track <n> Loop", " 1"/" 2" for parallel tracks, in plan_order).
-track_key() gives a track's end switches, the key a hand list names it by. plan_order() and letter_order() order
-parallel tracks, and two masts of one number that face them, from the plan, never from the drawn rows.
+track_key() gives a track's end switches, the key a hand list names it by, and find_track() the track of a key.
+plan_order() and letter_order() order parallel tracks, and two masts of one number that face them, from the plan, never
+from the drawn rows.
 """
 from __future__ import annotations
 
@@ -257,3 +258,26 @@ def by_leg(found: Sequence[Track]) -> dict[LegKey, Track]:
 def leg_ends(found: Sequence[Track]) -> dict[LegKey, TrackEnd]:
     """{(band, node, leg): (track, its far end)} of every track end."""
     return {(t["band"], n, p): (t, far) for t in found for (n, p), far in zip(t["legs"], reversed(t["ends"]))}
+
+
+def find_track(found: Sequence[Track], key: tuple[str, str], parallel: int | None = None) -> Track:
+    """The one named track of `found` between the switches of `key` (as track_key gives them); `parallel` (1, 2 in
+    plan_order) picks one where several run there. SchematicError, saying what does run there, when none or several
+    match."""
+    same = [t for t in found if track_key(t) == key]
+    if len(same) > 1:
+        same.sort(key=plan_order)
+    ends = f"Switch {key[0]}" + (f" to Switch {key[1]}" if key[1] else " spur")
+    names = ", ".join(t["name"] for t in same)
+    if not same:
+        near = sorted({t["name"] for t in found if (set(key) - {""}) & set(track_key(t) or ())})
+        raise SchematicError(f"no track runs {ends} (tracks at those switches: {', '.join(near) or 'none'})")
+    if parallel is None:
+        if len(same) > 1:
+            raise SchematicError(f"{len(same)} tracks run {ends} ({names}): give parallel, 1 for the first in "
+                                 "plan_order")
+        return same[0]
+    if len(same) < 2 or not 1 <= parallel <= len(same):
+        raise SchematicError(f"parallel {parallel} of {ends}, but {len(same)} track{'s' * (len(same) != 1)} run there "
+                             f"({names})")
+    return same[parallel - 1]
