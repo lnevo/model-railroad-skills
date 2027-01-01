@@ -69,7 +69,9 @@ def set_option(ed: Editor, group: str, name: str, value: str | bool | int) -> st
     if group == "settings" and name == "scale":
         value = _scale(value)
     node = ed.docs[SETUP_FILE].root.find(f"./operations/{group}")
-    if node is None or name not in node.attrib:
+    # JMRI 5.18 writes dwellTime only while Build on time is on, and reads 60 without it.
+    unwritten = (group, name) == ("buildOptions", "dwellTime") and node is not None and node.get("onTime") == "true"
+    if node is None or (name not in node.attrib and not unwritten):
         raise Refused(f"No setting {group}.{name} in this file. JMRI writes every setting it knows, "
                       "so this name is wrong or from another version.")
     text = _bool(value) if isinstance(value, bool) else str(value)
@@ -86,6 +88,12 @@ def set_option(ed: Editor, group: str, name: str, value: str | bool | int) -> st
         except (TypeError, ValueError):
             raise Refused(f"{group}.{name} must be a number, not {value!r}") from None
     node.set(name, text)
+    # Normal, Aggressive and On Time are one choice on the Settings window (OptionPanel.savePreferences): on time is
+    # saved with aggressive on, and JMRI 5.18 fails a build that has it without.
+    also = {("onTime", "true"): ("aggressive", "true"), ("aggressive", "false"): ("onTime", "false")}.get((name, text))
+    if group == "buildOptions" and also and node.get(also[0]) not in (None, also[1]):
+        node.set(*also)
+        return f"Set {group}.{name} to {text}, and {also[0]} to {also[1]} as the Settings window does."
     return f"Set {group}.{name} to {text}."
 
 
