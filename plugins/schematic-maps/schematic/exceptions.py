@@ -10,8 +10,9 @@
     {"exit_dwarf": "Track 11 Spur", "reason": ".."}         a dwarf lets a train out of the spur
     {"running": "Track 1-11", "reason": ".."}               the track counts as running track
 
-read() checks the rows, overrides() turns those on tracks into the rules' own input (block_overrides), and home_masts()
-places the home masts without those left out. SchematicError names the row, by its line in the list.
+read() checks the rows, overrides() turns those on tracks into the rules' own input (block_overrides), home_masts()
+places the home masts without those left out, and check_buffer_stops() stops on two buffer stops given to one block.
+SchematicError names the row, by its line in the list.
 """
 from __future__ import annotations
 
@@ -21,6 +22,7 @@ from typing import Any, NamedTuple
 from . import mast_rule
 from .block_overrides import MastRow, Overrides, Split, TrackGift
 from .core import SchematicError, number_order
+from .mast_plan import buffer_stops_reached
 from .plan_tracks import Track, by_leg, plan_order, track_key
 
 WHERE = "the exceptions"
@@ -132,6 +134,23 @@ def home_masts(rows: Sequence[Row], drawn: mast_rule.Drawn, rules: mast_rule.Rul
             raise r.fault(f"{', '.join(kept)} is at Switch {switch} on {track} too, and both are left out or neither: "
                           "give it a row as well")
     return mast_rule.home_masts(drawn, rules._replace(given=rules.given._replace(no_home=frozenset(gone))))
+
+
+def check_buffer_stops(rows: Sequence[Row], drawn: mast_rule.Drawn, home: Sequence[mast_rule.HomeMast]) -> None:
+    """Stop where the rows give one block two tracks with a buffer stop that a route of the masts `home` ends at: each
+    needs a hidden mast, named from its block."""
+    reached = buffer_stops_reached(drawn.bands, drawn.joined, home)
+    into: dict[str, list[Row]] = {}
+    for r in rows:
+        if r.kind == "give" and r.cm is None:
+            t = _track(r, drawn.found)
+            if any((t["band"], n) in reached for n, _leg in t["legs"]):
+                into.setdefault(r.to, []).append(r)
+    for block, both in into.items():
+        if len(both) > 1:
+            named = " and ".join(f'line {r.line} ("give": "{r.name}")' for r in both)
+            raise SchematicError(f"{WHERE} {named}: these tracks end at buffer stops, and {block} can take only one "
+                                 "such track: give only one of them")
 
 
 def _listed(names: Collection[str]) -> str:

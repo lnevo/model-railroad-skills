@@ -322,7 +322,7 @@ def virtual_masts(drawn: Drawn, home: Sequence[HomeMast], band_runs: BandRuns, c
     bands = drawn.bands
     reach = _buffer_stop_tracks(bands, band_runs)
     placed: list[tuple[tuple[Any, ...], VirtualMast]] = []
-    for (bi, stop), who in sorted(_buffer_stops_reached(bands, drawn.joined, home).items()):
+    for (bi, stop), who in sorted(buffer_stops_reached(bands, drawn.joined, home).items()):
         title, band, _o = bands[bi]
         needed_by = sorted(who, key=number_order)
         if (bi, stop) not in reach:
@@ -347,7 +347,7 @@ def virtual_masts(drawn: Drawn, home: Sequence[HomeMast], band_runs: BandRuns, c
     return [m for _order, m in sorted(placed, key=lambda x: x[0])]
 
 
-def _buffer_stops_reached(bands: Bands, joined: Joined, home: Sequence[HomeMast]) -> dict[tuple[int, str], set[str]]:
+def buffer_stops_reached(bands: Bands, joined: Joined, home: Sequence[HomeMast]) -> dict[tuple[int, str], set[str]]:
     """{(band, buffer stop): the home masts with a route that ends there}."""
     posts = mast_legs(home)
     out: defaultdict[tuple[int, str], set[str]] = defaultdict(set)

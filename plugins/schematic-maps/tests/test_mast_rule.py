@@ -85,6 +85,15 @@ class Placing(unittest.TestCase):
         given = rules._replace(given=MastExceptions(no_home=frozenset({("W", "1")})))
         self.assertEqual(masts(made(tracks), given), {})
 
+    def test_a_mast_has_the_second_head_of_one_left_out_on_its_routes(self):
+        drawn = made([("W", "X", "1B", 200.0), ("M", "1A", "3B", 200.0), ("N", "3A", "5A", 200.0),
+                      ("E", "5B", "Y", 200.0), ("F", "5C", "Z", 200.0)])
+        rules = Rules({"1": "West", "3": "Middle", "5": "East"}, 150.0)
+        for no_home, want in (((), "one-low"), ([("M", "3")], "one-low"), ([("M", "3"), ("N", "5")], "two-low")):
+            with self.subTest(no_home=no_home):
+                given = rules._replace(given=MastExceptions(no_home=frozenset(no_home)))
+                self.assertEqual(dict(masts(drawn, given).values())["1B"], want)
+
     def test_a_short_track_to_a_bumper_has_no_mast_and_one_that_runs_off_the_drawing_has(self):
         tracks = [("W", "X", "1A", 200.0), ("S", "1B", "P", 20.0), ("T", "1C", "Q", 20.0)]
         self.assertEqual(masts(made(tracks, ends={"Q": "open"}), Rules({"1": "CP"}, 150.0)),
@@ -95,6 +104,15 @@ class Placing(unittest.TestCase):
         self.assertEqual(masts(drawn, Rules({}, 150.0)), {})
         given = Rules({}, 150.0, given=MastExceptions(exit_dwarfs=frozenset({"Spur"})))
         self.assertEqual(masts(drawn, given), {"8L": ("7C", "one-low")})
+
+    def test_an_exit_dwarf_at_a_double_crossover_protects_its_corner_block(self):
+        drawn = made([("M", "X", "7A", 200.0), ("N", "7B", "Y", 200.0), ("P", "7D", "Q", 200.0),
+                      ("Spur", "7C", "Z", 60.0)])
+        drawn.bands[0][1]["nodes"]["7"]["kind"] = "dx"
+        rules = Rules({"7": "CP"}, 150.0, {"7": {leg: f"OS 7{leg.lower()}" for leg in "ABCD"}},
+                      given=MastExceptions(exit_dwarfs=frozenset({"Spur"})))
+        got, = (m for m in mast_rule.home_masts(drawn, rules) if m["leg"] == "C")
+        self.assertEqual((got["protects"], got["kind"]), ("OS 7c", "two-low"))
 
     def test_what_cannot_be_named_stops(self):
         ends = {k: "open" for k in "XYZ"}

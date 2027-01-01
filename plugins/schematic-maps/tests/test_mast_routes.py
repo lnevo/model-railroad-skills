@@ -85,6 +85,16 @@ class RouteEnds(unittest.TestCase):
         for upper, want in ((set(), {(0, "W"), (0, "Y"), (1, "V")}), ({("S5", "A")}, {(0, "W"), (0, "Y")})):
             self.assertEqual(mast_routes.route_ends(bands, (0, "S1", "A"), {0: {("S1", "A")}, 1: upper}, joined), want)
 
+    def test_the_legs_a_route_enters_by_go_on_past_a_paired_helix(self):
+        b = made_band()
+        b["nodes"]["Z"]["sub"] = "helix"
+        bands, joined = joined_band(b)
+        bands[1][1]["nodes"]["L"]["sub"] = "helix"
+        start, near, far = (0, "S1", "A"), (0, "S3", "A"), (1, "S5", "A")
+        for posts, pairs, want in (({}, joined, {start, near, far}), ({1: {("S5", "A")}}, joined, {start, near}),
+                                   ({}, {}, {start, near})):
+            self.assertEqual(mast_routes.legs_passed(bands, start, posts, pairs), want)
+
     def test_a_turnback_is_followed(self):
         b = turned_back(made_band(), 100.0)
         self.assertEqual(self.ends(b, "S1", "A", ("S3", "A")), {"X"})

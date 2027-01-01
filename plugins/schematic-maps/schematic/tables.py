@@ -149,6 +149,7 @@ def read_plan(graph: str | Path, name: str, data: str | Path) -> Plan:
                   given=mast_exceptions(found, levels, given))
     home = exceptions.home_masts(rows, drawn, rules)
     layer = block_layer.layer(bands, found, levels, given, corners=corners, posts=home_posts(home))
+    exceptions.check_buffer_stops(rows, drawn, home)
     naming = mast_plan.Naming(dict.fromkeys(levels.values(), mast_plan.Line()), opts.get("scale_ratio") or HO,
                               tables_panel.bumper_name)
     masts = mast_plan.plan(drawn, rules, layer, naming, home=home)

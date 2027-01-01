@@ -49,6 +49,21 @@ class Exceptions(unittest.TestCase):
         self.assertEqual(home(read({"exit_dwarf": "Track 21 Spur"}))["22LB"], "one-low")
         self.assertEqual((was["6LA"], home(read({"running": "Track 5 Loop"}))["6LA"]), ("one-low", "one-searchlight"))
 
+    def test_a_mast_takes_over_the_facing_points_of_one_left_out(self):
+        for names, want in ((["Mast 5LA"], {"22L": "two-searchlight"}),
+                            (["Mast 5LB"], {"6LA": "two-low", "6LB": "two-low"}),
+                            (["Mast 5LA", "Mast 5LB"], {"22L": "two-searchlight", "6LA": "two-low", "6LB": "two-low"})):
+            with self.subTest(names):
+                was, got = home(plan()), home(read(*({"no_mast": n} for n in names)))
+                self.assertEqual({n: k for n, k in got.items() if was.get(n, k) != k}, want)
+
+    def test_a_block_takes_one_track_with_a_buffer_stop(self):
+        one, two = ({"give": f"Track 13 Spur {i}", "to": "OS 13"} for i in (1, 2))
+        self.assertIn("Bumper OS 13", [m["name"] for m in read(one).masts["virtual"]])
+        with self.assertRaisesRegex(SchematicError, r'line 1 \("give": "Track 13 Spur 1"\) and line 2 \("give": "Track '
+                                                    r'13 Spur 2"\): .* OS 13 can take only one .*: give only one'):
+            read(one, two)
+
     def test_a_folded_track_is_split_at_its_turnback(self):
         nodes, edge = helpers.graph()["nodes"].values(), helpers.graph()["edges"][0]
         switch = next(d for d in nodes if d["kind"] not in ("end", "dx"))

@@ -1,12 +1,12 @@
 """The routes a train can take from a switch leg on a solved sheet: where they end and which points they meet facing.
 
-route_ends() walks every route from a switch leg to the next mast or the end of track, facing_on_route() lists the
-switches whose points a route meets facing inside one interlocking, and approach_unsignalled() walks the main back from
-a mast to the signals before it.
+route_ends() walks every route from a switch leg to the next mast or the end of track, legs_passed() gives the switch
+legs such routes enter by, also past a helix, facing_on_route() lists the switches whose points a route meets facing
+inside one interlocking, and approach_unsignalled() walks the main back from a mast to the signals before it.
 """
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 
 from .core import JUNCTION, SchematicError, number_order, switch_number
 from .plan_tracks import Band, Bands, Joined, Leg, LegKey, far_leg, strands_at
@@ -18,9 +18,9 @@ Posts = Mapping[int, set[Leg]]      # {band: {(node, leg)}} of the masts
 EXITS = {"switch": {"A": "BC", "B": "A", "C": "A"}, "dx": {"A": "BC", "B": "AD", "C": "DA", "D": "CB"}}
 
 
-def _far_end(bands: Bands, joined: Joined, b: int, n: str, x: str) -> LegKey:
+def _far_end(bands: Bands, joined: Joined, b: int, n: str, x: str, through: Collection[str] = ("link",)) -> LegKey:
     """(band, node, port) a train reaches leaving node `n` of band `b` by its port `x`, on through any turnback and
-    joined connector."""
+    each track end that `joined` pairs and `through` has the kind of: a connector ("link"), a helix."""
     while True:
         nodes, strands = bands[b][1]["nodes"], bands[b][1]["strands"]
         s = strands[strands_at(nodes[n])[x]]
@@ -31,7 +31,7 @@ def _far_end(bands: Bands, joined: Joined, b: int, n: str, x: str) -> LegKey:
             if len(onward) != 1:
                 raise SchematicError(f"turnback {m} on {bands[b][0]} has {len(onward) + 1} tracks, not two")
             n, x = m, onward[0]
-        elif d["kind"] == "end" and d.get("sub") == "link" and (b, m) in joined:
+        elif d["kind"] == "end" and d.get("sub") in through and (b, m) in joined:
             b, n = joined[(b, m)]
             x = next(iter(strands_at(bands[b][1]["nodes"][n])))
         else:
@@ -42,6 +42,19 @@ def route_ends(bands: Bands, start: LegKey, posts: Posts, joined: Joined) -> set
     """{(band, buffer stop node)} a train entering a switch at `start` reaches before any other mast: every route is
     walked through switches, turnbacks and the connectors `joined` pairs, to a switch leg in `posts` that it enters by
     or the end of track."""
+    return _walk(bands, start, posts, joined, ("link",))[1]
+
+
+def legs_passed(bands: Bands, start: LegKey, posts: Posts, joined: Joined) -> set[LegKey]:
+    """The switch legs a train entering a switch at `start` enters by before any other mast, `start` among them: the
+    routes of route_ends, and on through the helix ends `joined` pairs."""
+    return _walk(bands, start, posts, joined, ("link", "helix"))[0]
+
+
+def _walk(bands: Bands, start: LegKey, posts: Posts, joined: Joined,
+          through: Collection[str]) -> tuple[set[LegKey], set[tuple[int, str]]]:
+    """(the switch legs entered, the buffer stops reached) on every route from `start` to a leg in `posts` or the end
+    of track; `through` as _far_end has it."""
     todo, seen = [start], {start}
     bumpers: set[tuple[int, str]] = set()
     while todo:
@@ -52,7 +65,7 @@ def route_ends(bands: Bands, start: LegKey, posts: Posts, joined: Joined) -> set
         for x in EXITS[d["kind"]][p]:
             if x not in strands_at(d):
                 continue
-            here = _far_end(bands, joined, b, n, x)
+            here = _far_end(bands, joined, b, n, x, through)
             fb, m, q = here
             end = bands[fb][1]["nodes"][m]
             if end["kind"] not in EXITS:
@@ -61,7 +74,7 @@ def route_ends(bands: Bands, start: LegKey, posts: Posts, joined: Joined) -> set
             elif here not in seen and (m, q) not in posts.get(fb, ()):
                 seen.add(here)
                 todo.append(here)
-    return bumpers
+    return seen, bumpers
 
 
 def approach_unsignalled(bands: Bands, start: LegKey, posts: Posts, ahead: Posts, joined: Joined) -> bool:
@@ -75,10 +88,7 @@ def approach_unsignalled(bands: Bands, start: LegKey, posts: Posts, ahead: Posts
         b, n, x = todo.pop()
         if (n, x) in ahead.get(b, ()):
             continue
-        b, n, p = _far_end(bands, joined, b, n, x)
-        while bands[b][1]["nodes"][n].get("sub") == "helix" and (b, n) in joined:
-            b, n = joined[(b, n)]
-            b, n, p = _far_end(bands, joined, b, n, next(iter(strands_at(bands[b][1]["nodes"][n]))))
+        b, n, p = _far_end(bands, joined, b, n, x, ("link", "helix"))
         if b not in posts:
             continue
         d, strands = bands[b][1]["nodes"][n], bands[b][1]["strands"]
