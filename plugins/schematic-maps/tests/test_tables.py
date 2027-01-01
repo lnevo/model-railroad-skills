@@ -1,7 +1,10 @@
 """The JMRI tables of the example railroad (schematic.tables), from its plan and the facts in its overrides."""
+import contextlib
 import functools
+import io
 import json
 import unittest
+import unittest.mock
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -37,7 +40,7 @@ class Example(unittest.TestCase):
         self.assertEqual(len(blocks), 36)
         self.assertNotIn("OS 6", blocks)                            # its four corners instead
         self.assertEqual([n for n in blocks if n.startswith("OS 6")], ["OS 6a", "OS 6b", "OS 6c", "OS 6d"])
-        self.assertEqual(blocks["Track Summit"].get("length"), "2760.0")    # one helix track, drawn on two levels
+        self.assertEqual(blocks["Track Summit"].get("length"), "4284.0")    # a helix drawn on two levels, 60 in between
         self.assertEqual(blocks["OS 12"].get("length"), "426.0")    # the short links beside it are part of it
         sensors = by_user(root, "sensors", "sensor")
         self.assertEqual(jmri_xml.system_name(sensors["OS 2 occupied"]), "M2S200")
@@ -83,6 +86,10 @@ class Example(unittest.TestCase):
                 (r"'NT5' is not the system name of a turnout .* on a connection given \(I, M2, L\)",
                  {"devices": {"turnouts": {"6": "NT5"}}}),
                 ("'M2T5' is not the system name of a sensor", {"devices": {"sensors": {"OS 1": "M2T5"}}}),
+                ("'M2S1' is given for both", {"devices": {"feedback": {"6": ["M2S1", "M2S1"]}}}),
+                ("'M2S1' is also the occupancy sensor",
+                 {"devices": {"feedback": {"6": ["M2S1"]}, "sensors": {"OS 1": "M2S1"}}}),
+                ("'LT5' needs the two events of an LCC turnout", {"devices": {"turnouts": {"6": "LT5"}}}),
                 ("devices feedback 6: give a list of one sensor", {"devices": {"feedback": {"6": "M2S1"}}})):
             with self.subTest(message), self.assertRaisesRegex(SchematicError, message):
                 made(**changed)
@@ -128,6 +135,32 @@ class Command(unittest.TestCase):
             self.assertEqual(cli.run([*args, "--logic", str(store)]), 0)
             got = jmri_xml.beans(ET.parse(out).getroot(), "signalmastlogics", "signalmastlogic")
             self.assertEqual([x.get("source") for x in got], ["Mast 2R"])
+
+    def test_a_piece_that_cannot_be_drawn_is_warned_of(self):
+        """An oval with a siding, and a track of its own that the layout cannot place."""
+        nodes = helpers.graph()["nodes"].values()
+        switch = next(d for d in nodes if d["kind"] not in ("end", "dx"))
+        end = next(d for d in nodes if d["kind"] == "end")
+        ways = (("1", "B", "2", "B", 150.0, True), ("1", "C", "2", "C", 150.0, False),
+                ("2", "A", "1", "A", 400.0, True), ("X1", "E", "X2", "E", 200.0, False))
+        edges = [dict(helpers.graph()["edges"][0], id=f"e{i}", u=u, up=up, v=v, vp=vp, cm=cm, main=main, link=False,
+                      names=[]) for i, (u, up, v, vp, cm, main) in enumerate(ways)]
+        oval = {"nodes": {"1": dict(switch, label="1"), "2": dict(switch, label="2"),
+                          "X1": dict(end, label=""), "X2": dict(end, label="")}, "edges": edges}
+        with TemporaryDirectory() as folder, contextlib.redirect_stderr(io.StringIO()) as err:
+            graph, facts_file = Path(folder) / "graph.json", Path(folder) / "oval.plan_overrides.json"
+            graph.write_text(json.dumps(oval))
+            facts_file.write_text(json.dumps({"_layer": 1, "train_cm": 50}))
+            self.assertEqual(cli.run(["tables", str(graph), "oval", str(Path(folder) / "tables.xml"), "--data",
+                                      folder]), 0)
+        self.assertRegex(err.getvalue(), "warning: .*: not drawn, .*its blocks and switches are not in the tables")
+
+    def test_a_boundary_off_the_mileposts_names_their_overrides(self):
+        opts = sheet.options("example", helpers.data_with_signals(), preferences=False)
+        del opts["milepost_origin"]
+        with unittest.mock.patch.object(sheet, "options", return_value=opts), \
+                self.assertRaisesRegex(SchematicError, "cannot be numbered: .*milepost_origin"):
+            tables.read_plan(helpers.graph(), "example", helpers.data_with_signals())
 
 
 if __name__ == "__main__":

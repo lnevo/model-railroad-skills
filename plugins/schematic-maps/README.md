@@ -74,7 +74,7 @@ Results on AnyRail's 38 example layouts, with credits and every sheet: [`docs/an
 
 Since 0.1.53 the solve draws the same sheets faster than 0.1.52 did: the column search prices a move from the tracks it moves, a clearance rule is tested without spreading the columns, the row search stops one sweep after its last gain and skips a leg it cannot win with, and the turnback search drops a set of runs that cannot face round its loops before trying it. A big band (100 switches or more, or 20 or more independent loops) gets a lighter search, logged as a warning: only its 3 cheapest orientations that settle are laid out, the row search tries its other starts in the first round only, and a switch tried with its other leg level re-solves only the rows next to it. Smaller bands are drawn as before.
 
-Since 0.1.84 `schematic tables` writes the JMRI tables of a plan: an occupancy block for every piece of track, a turnout for every switch, sensors, virtual signal heads and signal masts. The file holds no panel and no Signal Mast Logic yet. The facts only the owner knows are keys of `NAME.plan_overrides.json`, beside `main_route`, and only the longest train must be given:
+Since 0.1.84 `schematic tables` writes the JMRI tables of a plan: an occupancy block for every piece of track, a turnout for every switch, sensors, virtual signal heads and signal masts. The file holds no panel and no Signal Mast Logic yet. The facts only the owner knows are keys of `NAME.plan_overrides.json`, beside `main_route`. The longest train must always be given; the others only when the plan needs them:
 
 ```json
 "train_cm": 150,
@@ -89,12 +89,16 @@ Since 0.1.84 `schematic tables` writes the JMRI tables of a plan: an occupancy b
 }
 ```
 
+- Every switch needs a number, which its masts are named from: a `relabel` edit gives one to a switch labelled `T0`.
+- `milepost_origin` is needed when a boundary between two blocks gets intermediates, as halfway round a balloon loop longer than two trains. Track off the milepost route also needs `milepost_branches`.
+- `left_end`, a named end track, is needed when a group of switches is not joined to the main. Only one such group can be given.
+- A piece of the plan that cannot be drawn is not in the tables, and a warning says so.
 - `interlockings`: left out, `propose`'s are used and printed. `main_route` must be there, or the plan must mark its main track.
 - `direction_breaks`: the tracks that turn a train back, each by the switch legs at its two ends. Left out, they are the balloon loops, which leave a switch and come back to it.
 - `connections`: the prefix of each JMRI connection and its kind: `mqtt`, `lcc` or `internal`. `I`, for internal, is always there.
 - `devices`: system names as JMRI has them, prefix and all, by switch number or block name. `feedback` is the sensor that is active when the switch is thrown, then the one active when it is closed; one alone is enough. One detector may be given to several blocks, as with the four corners of a double crossover (`OS 6a` to `OS 6d`). A switch or block the plan does not have stops with the names it has.
 - A turnout or occupancy sensor left out is internal, so the panel can be tried without hardware. Nothing reports an internal one, so the file holds a LogixNG, `IQ$Start`, that sets these sensors inactive and these turnouts closed when it is loaded. It sets nothing on a connection.
-- Names follow the plan: `Switch 6`, `Track 1-2 occupied`, `Mast 2R`, `Head 2R 1`, and `Bumper 8 Spur` for the hidden mast at the buffer stop of Track 8 Spur. A helix track drawn on two levels is one block. Intermediates are numbered from the mileposts (`milepost_origin`, `milepost_branches`), which need not be drawn.
+- Names follow the plan: `Switch 6`, `Track 1-2 occupied`, `Mast 2R`, `Head 2R 1`, and `Bumper 8 Spur` for the hidden mast at the buffer stop of Track 8 Spur. A helix track drawn on two levels is one block, its length with `helix_length_in`. Intermediates are numbered from the mileposts (`milepost_origin`, `milepost_branches`), which need not be drawn.
 - `--logic` takes a file JMRI stored after discovering Signal Mast Logic, puts its logic in the tables, and names the masts it has none for. It stops when a mast has gone since.
 
 `signal_system` is your choice. The masts stand in the same places with each; only what they can show differs. `schematic/signal_systems.py` holds them as data, and another of JMRI's systems is one more entry.

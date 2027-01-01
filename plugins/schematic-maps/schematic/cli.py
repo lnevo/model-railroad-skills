@@ -53,6 +53,14 @@ def build(a):
     return sheet.build(inputs(a.inputs), a.data, preferences=not a.no_preferences, hints=a.with_hints)
 
 
+def _say(log):
+    """Print `log`, and a warning for each piece of the plan that could not be drawn."""
+    print("\n".join(log))
+    for line in log:
+        if ": not drawn, " in line:
+            print(f"warning: {line}", file=sys.stderr)
+
+
 def run(argv=None):
     ap = argparse.ArgumentParser(prog="schematic", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -282,14 +290,11 @@ def run(argv=None):
                                                "interlockings": got.interlockings}, indent=1) + "\n")
             print("\n".join(got.log))
         elif a.cmd == "tables":
-            print("\n".join(tables.write(a.graph, a.name, a.data, a.out, a.logic)))
+            _say(tables.write(a.graph, a.name, a.data, a.out, a.logic))
         elif a.cmd == "draw":
             s = build(a)
             s.write(a.out)
-            print("\n".join(s.log))
-            for line in s.log:
-                if ": not drawn, " in line:
-                    print(f"warning: {line}", file=sys.stderr)
+            _say(s.log)
             faults, text = label_check.report(a.out)
             print(text)
         elif a.cmd == "detail":

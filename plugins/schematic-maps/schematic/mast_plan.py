@@ -295,7 +295,7 @@ def _boundary_pair(run: BlockRun, switches: list[str], a: str, b: str, at: _Numb
     for (n, _p), switch in zip((start, end), switches):
         if n not in mp_at:
             raise SchematicError(f"the boundary {a}|{b} cannot be numbered: switch {switch} is not on the "
-                                 "milepost count")
+                                 "milepost count (milepost_origin starts it, milepost_branches adds track to it)")
     total = sum(at.cm[x] for x in blocks)
     from_start = sum(at.cm[x] for x in blocks[:blocks.index(b)])
     start_is_west = mp_at[start[0]] <= mp_at[end[0]]

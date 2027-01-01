@@ -3,7 +3,7 @@
 read_plan() solves the plan and runs the block and mast rules on it. tables() names the beans and writes them with
 jmri_xml. The facts are keys of the plan overrides:
 
-    "train_cm": 150                                 the longest train, in cm of the plan; the only one that must be given
+    "train_cm": 150                                 the longest train, in cm of the plan; always needed
     "interlockings": {"1": "West", ...}             left out, propose's
     "direction_breaks": [["4B", "9A"]]              the tracks that turn a train back, by the switch legs at their ends;
                                                     left out, those that leave a switch and come back to it
@@ -60,7 +60,7 @@ class Facts(NamedTuple):
 
 class Plan(NamedTuple):
     """A solved plan: its `switches` by number, its `blocks` {name: cm}, its `masts`, and the `log` of what was
-    proposed."""
+    proposed and what could not be drawn."""
     switches: list[str]
     blocks: dict[str, float]
     masts: mast_plan.MastPlan
@@ -69,8 +69,9 @@ class Plan(NamedTuple):
 
 # ---------------------------------------------------------------- the plan
 
-def _name_helixes(drawn: Drawn) -> None:
-    """Make one block of a helix track drawn on two bands: both its pieces take its name, and its whole length."""
+def _name_helixes(drawn: Drawn, between: Mapping[str, float]) -> None:
+    """Make one block of a helix track drawn on two bands: both its pieces take its name, and its whole length, with the
+    inches `between` them by its name in upper case."""
     ends: dict[str, list[plan_tracks.Track]] = {}
     for t in drawn.found:
         nodes, strands = (drawn.bands[t["band"]][1][k] for k in ("nodes", "strands"))
@@ -79,8 +80,8 @@ def _name_helixes(drawn: Drawn) -> None:
                 name = strands[next(iter(plan_tracks.strands_at(nodes[n]).values()))]["name"]
                 t["names"] = {(t["band"], sid): name for sid in t["strands"]}
                 ends.setdefault(name, []).append(t)
-    for pieces in ends.values():
-        whole = round(sum(t["cm"] for t in pieces), 1)
+    for name, pieces in ends.items():
+        whole = round(sum(t["cm"] for t in pieces) + between.get(name.upper(), 0.0) * 2.54, 1)
         for t in pieces:
             t["cm"] = whole
 
@@ -122,12 +123,14 @@ def read_plan(graph: str | Path, name: str, data: str | Path) -> Plan:
     asked = propose.propose(graph, opts, long_cm)
     opts["main_route"] = asked.main_route
     g = sheet.prepare(graph, dict(opts), [])
-    bands = _with_mileposts(sheet.build([(graph, name)], data).bands, g, opts)
+    drawing = sheet.build([(graph, name)], data)
+    lost = [f"{line}; its blocks and switches are not in the tables" for line in drawing.log if ": not drawn, " in line]
+    bands = _with_mileposts(drawing.bands, g, opts)
     levels = {title: level for level, (title, _b, _o) in enumerate(bands, 1)}
     joined = le.partners(bands)
     found = plan_tracks.tracks(bands, joined, dict.fromkeys(levels.values(), "Helix"), levels)
     drawn = Drawn(bands, joined, found, levels, _rails(g, opts, bands))
-    _name_helixes(drawn)
+    _name_helixes(drawn, mileposts.helix_lengths([g], opts.get("helix_length_in"))[1])
     block_layer.name_tracks(found)
     switches = {n: d for _t, band, _o in bands for n, d in band["nodes"].items() if d["kind"] in JUNCTION}
     corners = {switch_number(d.get("label") or n): {leg: b for leg, b in xover_names(d, n).items() if leg != "X"}
@@ -142,7 +145,7 @@ def read_plan(graph: str | Path, name: str, data: str | Path) -> Plan:
     for part in layer.parts.values():
         blocks[part["part_of"]] += part["cm"]
     return Plan(sorted({switch_number(d.get("label") or n) for n, d in switches.items()}, key=number_order), blocks,
-                masts, asked.log)
+                masts, [*asked.log, *lost])
 
 
 # ---------------------------------------------------------------- the owner's facts
@@ -176,6 +179,10 @@ def read_facts(opts: Mapping[str, Any], plan: Plan) -> Facts:
         if not isinstance(names, list) or len(names) not in (1, 2):
             raise SchematicError(f"devices feedback {number}: give a list of one sensor, active when thrown, or two, "
                                  f"thrown then closed, not {names!r}")
+        if len(names) == 2 and names[0] == names[1]:
+            raise SchematicError(f"devices feedback {number}: {names[0]!r} is given for both thrown and closed")
+        if both := [n for n in names if n in got["sensors"].values()]:
+            raise SchematicError(f"devices feedback {number}: {both[0]!r} is also the occupancy sensor of a block")
     return Facts(SYSTEMS[system], prefixes, got["turnouts"], got["feedback"], got["sensors"])
 
 
@@ -185,7 +192,10 @@ def section_of(name: Any, letter: str, prefixes: Mapping[str, str], what: str) -
     if start[-1:] != letter or start[:-1] not in prefixes or not address:
         raise SchematicError(f"{what}: {name!r} is not the system name of a {TYPES[letter]} (prefix, {letter}, address) "
                              f"on a connection given ({', '.join(prefixes)})")
-    return CONNECTIONS[prefixes[start[:-1]]][letter]
+    kind = prefixes[start[:-1]]
+    if kind == "lcc" and not re.fullmatch(r"[^;]+;[^;]+|[TS]\d+", address):
+        raise SchematicError(f"{what}: {name!r} needs the two events of an LCC {TYPES[letter]}, with ; between them")
+    return CONNECTIONS[kind][letter]
 
 
 # ---------------------------------------------------------------- the beans
