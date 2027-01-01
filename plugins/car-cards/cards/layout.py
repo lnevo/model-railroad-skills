@@ -592,17 +592,20 @@ def field_icon(name: str, cfg: Config) -> Path:
     return own or ICONS[name]
 
 
-def work_orders(cell, heading, orders: tuple[str, ...]) -> None:
-    """A train card's WORK ORDERS heading, its orders, then ruled lines to write on (at least one)."""
+def work_orders(cell, heading, orders: tuple[str, ...], line_w: int) -> None:
+    """A train card's WORK ORDERS heading, its orders, then ruled lines to write on (at least one).
+    line_w is the room for a line in twips; a rule is as many underscores as fit it, so none wraps."""
+    size = 5.5
+    rule = "_" * int(line_w / 20 / (size * 0.556) - 1)  # an Arial underscore is 0.556 em wide
     text(heading.add_run(), "WORK ORDERS", bold=True, size=6, color=LABEL_CLR)
     for line in orders:
         p = cell.add_paragraph()
         para(p, align=WD_ALIGN_PARAGRAPH.LEFT, before=3)
-        text(p.add_run(), line, size=5.5, color=VALUE_CLR)
+        text(p.add_run(), line, size=size, color=VALUE_CLR)
     for _ in range(max(1, WORK_ORDER_LINES - len(orders))):
         p = cell.add_paragraph()
         para(p, align=WD_ALIGN_PARAGRAPH.LEFT, before=5)
-        text(p.add_run(), "_" * 46, size=5.5, color=(170, 170, 170))
+        text(p.add_run(), rule, size=size, color=(170, 170, 170))
 
 
 def build_card(cell, card: Card, idx: int, spec: SheetSpec, cfg: Config) -> None:
@@ -645,7 +648,7 @@ def build_card(cell, card: Card, idx: int, spec: SheetSpec, cfg: Config) -> None
     p = ic.paragraphs[0]
     para(p, align=WD_ALIGN_PARAGRAPH.CENTER)
     if card.orders is not None:
-        work_orders(ic, p, card.orders)
+        work_orders(ic, p, card.orders, content_w - 2 * 40)
     elif card.image is not None and Path(card.image).is_file():
         # The row has an exact height: a tall picture is fitted by height so nothing is cut off.
         max_h_in = (max(H_IMAGE + extra_h, 1700) - IMG_OUTER_PAD_TOP - IMG_OUTER_PAD_BOTTOM
