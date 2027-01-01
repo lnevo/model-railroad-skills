@@ -178,18 +178,9 @@ def branches(opts):
     return [(a, b, how[0]["leg"] if how and isinstance(how[0], dict) else bool(how)) for a, b, *how in got]
 
 
-def compute(graphs, optlist):
-    """Per input graph (after its edits and main marks): {"edges": {edge id: (near node, count there, miles, u)},
-    "origin": node or None, "branch": {edges only `milepost_branches` counts}}. `optlist` is each input's merged options."""
-    origin = _first(optlist, "milepost_origin")
-    if not isinstance(origin, dict) or "switch" not in origin:
-        raise SchematicError('mileposts need layer 1 milepost_origin: {"switch": "1", "milepost": 0.0}')
-    start_at = _number(origin.get("milepost", 0.0), "milepost_origin milepost")
-    ratio = _first(optlist, "scale_ratio")
-    if ratio is None:
-        raise SchematicError("mileposts need layer 1 scale_ratio, a number above 0 (87.1 for HO)")
-    ratio = _number(ratio, "scale_ratio", True)
-    helix_in = _first(optlist, "helix_length_in")
+def helix_lengths(graphs, helix_in):
+    """({helix track name in upper case: {(input, end node): its edge}}, {that name: the inches between its drawn ends}) by
+    the override `helix_length_in` (`helix_in`); a track it gives no length has none."""
     ends = {}                                   # helix track name (upper case) -> {(input, end node): its edge}
     for i, g in enumerate(graphs):
         for e in g["edges"]:
@@ -213,6 +204,21 @@ def compute(graphs, optlist):
             if max(cut) - min(cut) > CUT_TOLERANCE_CM:
                 raise SchematicError(f"helix track {name} is cut at different heights on its levels: {sorted(cut)}")
             lengths[name] = 0.0
+    return ends, lengths
+
+
+def compute(graphs, optlist):
+    """Per input graph (after its edits and main marks): {"edges": {edge id: (near node, count there, miles, u)},
+    "origin": node or None, "branch": {edges only `milepost_branches` counts}}. `optlist` is each input's merged options."""
+    origin = _first(optlist, "milepost_origin")
+    if not isinstance(origin, dict) or "switch" not in origin:
+        raise SchematicError('mileposts need layer 1 milepost_origin: {"switch": "1", "milepost": 0.0}')
+    start_at = _number(origin.get("milepost", 0.0), "milepost_origin milepost")
+    ratio = _first(optlist, "scale_ratio")
+    if ratio is None:
+        raise SchematicError("mileposts need layer 1 scale_ratio, a number above 0 (87.1 for HO)")
+    ratio = _number(ratio, "scale_ratio", True)
+    ends, lengths = helix_lengths(graphs, _first(optlist, "helix_length_in"))
     tables = [{"edges": {}, "origin": None, "branch": set()} for _ in graphs]
     adjs = [_adjacency(g) for g in graphs]
     inches = [edge_inches(g, capacity.measured(o)) for g, o in zip(graphs, optlist)]

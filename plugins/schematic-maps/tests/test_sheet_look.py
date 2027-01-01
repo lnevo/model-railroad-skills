@@ -308,9 +308,8 @@ class LongTracks(unittest.TestCase):
 
 class Branches(unittest.TestCase):
     def tables(self, *branches):
-        o = dict(sheet.options("example", helpers.data_with_signals(), False), mileposts=True)
-        if branches:
-            o["milepost_branches"] = list(branches)
+        o = dict(sheet.options("example", helpers.data_with_signals(), False), mileposts=True,
+                 milepost_branches=list(branches))
         g = sheet.prepare(helpers.graph(), o, [])
         return g, mileposts.compute([g], [o])[0]["edges"]
 

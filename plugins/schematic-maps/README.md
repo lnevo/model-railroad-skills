@@ -21,6 +21,7 @@ schematic plan plan.any graph.json [--section +Name] [--district-map map.json] [
 schematic anyplan plan.any [--report] [--parts parts.json] [--cut Z --stubs lower.json upper.json]   the .any read directly
 schematic signals tables.xml graph.json NAME NAME.signals.json --data DIR --numbers numbers.csv --lengths lengths.csv
 schematic propose graph.json NAME proposed.json --data DIR --train-cm N [--ends WEST EAST]   the main line and the interlockings
+schematic tables graph.json NAME tables.xml --data DIR [--logic STORE.xml]   the JMRI tables: blocks, turnouts, sensors, signals
 schematic draw sheet.svg --data DIR graph.json:NAME
 schematic report --data DIR graph.json:NAME
 schematic fingerprint golden.json --data DIR graph.json:NAME
@@ -73,13 +74,51 @@ Results on AnyRail's 38 example layouts, with credits and every sheet: [`docs/an
 
 Since 0.1.53 the solve draws the same sheets faster than 0.1.52 did: the column search prices a move from the tracks it moves, a clearance rule is tested without spreading the columns, the row search stops one sweep after its last gain and skips a leg it cannot win with, and the turnback search drops a set of runs that cannot face round its loops before trying it. A big band (100 switches or more, or 20 or more independent loops) gets a lighter search, logged as a warning: only its 3 cheapest orientations that settle are laid out, the row search tries its other starts in the first round only, and a switch tried with its other leg level re-solves only the rows next to it. Smaller bands are drawn as before.
 
+Since 0.1.84 `schematic tables` writes the JMRI tables of a plan: an occupancy block for every piece of track, a turnout for every switch, sensors, virtual signal heads and signal masts. The file holds no panel and no Signal Mast Logic yet. The facts only the owner knows are keys of `NAME.plan_overrides.json`, beside `main_route`. The longest train must always be given; the others only when the plan needs them:
+
+```json
+"train_cm": 150,
+"interlockings": {"1": "West", "2": "West"},
+"direction_breaks": [["4B", "9A"]],
+"signal_system": "basic",
+"connections": {"M2": "mqtt", "L": "lcc"},
+"devices": {
+  "turnouts": {"6": "M2T60"},
+  "feedback": {"6": ["M2S61", "M2S62"]},
+  "sensors": {"Track 1-2": "M2S100"}
+}
+```
+
+- Every switch needs a number, which its masts are named from: a `relabel` edit gives one to a switch labelled `T0`.
+- `milepost_origin` is needed when a boundary between two blocks gets intermediates, as halfway round a balloon loop longer than two trains. Track off the milepost route also needs `milepost_branches`.
+- `left_end`, a named end track, is needed when a group of switches is not joined to the main. Only one such group can be given.
+- A piece of the plan that cannot be drawn is not in the tables, and a warning says so.
+- `interlockings`: left out, `propose`'s are used and printed. `main_route` must be there, or the plan must mark its main track.
+- `direction_breaks`: the tracks that turn a train back, each by the switch legs at its two ends. Left out, they are the balloon loops, which leave a switch and come back to it.
+- `connections`: the prefix of each JMRI connection and its kind: `mqtt`, `lcc` or `internal`. `I`, for internal, is always there.
+- `devices`: system names as JMRI has them, prefix and all, by switch number or block name. `feedback` is the sensor that is active when the switch is thrown, then the one active when it is closed; one alone is enough. One detector may be given to several blocks, as with the four corners of a double crossover (`OS 6a` to `OS 6d`). A switch or block the plan does not have stops with the names it has.
+- A turnout or occupancy sensor left out is internal, so the panel can be tried without hardware. Nothing reports an internal one, so the file holds a LogixNG, `IQ$Start`, that sets these sensors inactive and these turnouts closed when it is loaded. It sets nothing on a connection.
+- Names follow the plan: `Switch 6`, `Track 1-2 occupied`, `Mast 2R`, `Head 2R 1`, and `Bumper 8 Spur` for the hidden mast at the buffer stop of Track 8 Spur. A helix track drawn on two levels is one block, its length with `helix_length_in`. Intermediates are numbered from the mileposts (`milepost_origin`, `milepost_branches`), which need not be drawn.
+- `--logic` takes a file JMRI stored after discovering Signal Mast Logic, puts its logic in the tables, and names the masts it has none for. It stops when a mast has gone since.
+
+`signal_system` is your choice. The masts stand in the same places with each; only what they can show differs. `schematic/signal_systems.py` holds them as data, and another of JMRI's systems is one more entry.
+
+| `signal_system` | Where a route can diverge | Default thrown speed | Known limit |
+|---|---|---|---|
+| `basic` (used when none is given) | two heads | Restricted | no warning that the next signal shows Approach or a diverging route |
+| `CSX-1998` | two heads | Medium | a diverging route can show an aspect for a straight one, depending on the next signal; on a two-head dwarf a straight route up to a Stop shows a diverging aspect |
+| `CSX-1998-three-heads` | three heads on a high mast, two on a dwarf | Medium | the same two limits, on two-head dwarfs only |
+| `BNSF-1996` | two heads | Medium | JMRI has no dwarf of it, so a dwarf is drawn as a high signal; two aspects flash, so the heads must be able to. Restricting is turned off on one-head masts |
+
+With every one of them, Signal Mast Logic does not hold opposing trains apart between two sidings: it knows no direction of traffic.
+
 Since 0.1.82 a script that builds JMRI and CATS panels finds three more pieces here. No command uses them, and drawings are unchanged.
 
 - `schematic.mast_check.check_masts` stops when a mast of a Layout Editor panel is not in the one slot that fits it: the slot JMRI resolves to its blocks, on its switch's turnout and leg. `check_unplaced` stops on a mast the panel could not place.
 - `schematic.cats_devices` makes the parts of a CATS bindings file that come from JMRI devices: a switch's routes from its turnout, the leg each switch and crossover half is closed and thrown on (`switch_legs`), a block's IOSPECs from its sensor, and the signal template for each JMRI `basic` mast type.
 - `jython/discover_sml.py` runs inside PanelPro. It discovers the Signal Mast Logic of the loaded tables and can store them and quit, for a run with nobody at the screen; its first lines list the settings. It commands no turnout or signal.
 
-Since 0.1.81 a script can write and check a JMRI tables file. No command uses this yet, and drawings and panels are unchanged.
+Since 0.1.81 a script can write and check a JMRI tables file. Drawings and panels are unchanged.
 
 - `schematic.jmri_xml` has the form JMRI 5.16 stores: the file's first lines and root, the sections with their class names, the order of the beans (`jmri_sort`) and the indent (`finish`). It writes blocks, layout blocks and masts (`block_beans`, `mast_bean`), any other bean (`bean`), and a LogixNG that sets sensors and turnouts when the file is loaded (`start_logixng`). `check_names` stops on a name given twice, and `unbound` lists the names a panel uses that no bean has. Names, comments, lengths and colours are arguments.
 - `schematic.jmri_sml` keeps Signal Mast Logic apart from the tables. It takes the logic JMRI's discovery wrote out of a Store (`discovered_from_store`), puts it into tables built again (`merge_discovered`), and names the masts that lack it (`missing_logic`).
@@ -100,11 +139,11 @@ Since 0.1.78 the home masts follow the US signal rules more closely, and the own
 - `mast_plan.plan` prints each home mast on the main that a train can come to with no signal before it (49 CFR 236.310): from a track that runs in from off the drawing, or round a loop from the same mast. A main that starts at a buffer stop, or at a switch with no other main track, leaves a yard or station and needs none. It is a report, and stops nothing.
 - A track that runs off the drawing is no longer taken for one that ends at a bumper, so a short one has its home mast too. The plan readers mark a turntable's stall the same way, as a track cut off where the reading stopped: a `no_home` row leaves its mast out.
 
-Since 0.1.77 the signal masts of a solved sheet come from rules too. `schematic.mast_plan.plan` places every mast, from the sheet, its tracks and its blocks: home masts where a track enters an interlocking (`schematic.mast_rule`), pairs of intermediates at block boundaries between interlockings, numbered from the mileposts, and hidden virtual masts at the buffer stops a route ends at. Each home mast has its name from its switch (`2L` stands at switch 1), its facing and its JMRI `basic` kind, high or dwarf, one head or two. `schematic.direction_breaks` gives the way every switch faces from the main route and the tracks that turn a train back. The interlockings, the length that holds a train, the tracks that hold none, the scale, the line codes and the virtual masts' names are arguments. No command uses them yet, and drawings are unchanged.
+Since 0.1.77 the signal masts of a solved sheet come from rules too. `schematic.mast_plan.plan` places every mast, from the sheet, its tracks and its blocks: home masts where a track enters an interlocking (`schematic.mast_rule`), pairs of intermediates at block boundaries between interlockings, numbered from the mileposts, and hidden virtual masts at the buffer stops a route ends at. Each home mast has its name from its switch (`2L` stands at switch 1), its facing and its JMRI `basic` kind, high or dwarf, one head or two. `schematic.direction_breaks` gives the way every switch faces from the main route and the tracks that turn a train back. The interlockings, the length that holds a train, the tracks that hold none, the scale, the line codes and the virtual masts' names are arguments. `schematic tables` uses them; drawings are unchanged.
 
-Since 0.1.76 `schematic.block_layer` makes the detection blocks of a solved sheet by rule (`layer`): an OS block per switch, a block per track, two for a balloon loop, and a track under 50 cm between two switches inside a switch's OS block, on the far side of any home mast that faces it. A double crossover's corner blocks, where the home masts stand, the 50 cm and the start of an OS block's name are arguments. The owner's exceptions are rows of plain input (`schematic.block_overrides`): a track, or its piece at one end, given to an OS block, each half of a crossover given a block of its own, and a track split in two at its turnback. A row names its track by the end switches, and one that fits nothing stops with its list and line. No command uses it yet, and drawings are unchanged.
+Since 0.1.76 `schematic.block_layer` makes the detection blocks of a solved sheet by rule (`layer`): an OS block per switch, a block per track, two for a balloon loop, and a track under 50 cm between two switches inside a switch's OS block, on the far side of any home mast that faces it. A double crossover's corner blocks, where the home masts stand, the 50 cm and the start of an OS block's name are arguments. The owner's exceptions are rows of plain input (`schematic.block_overrides`): a track, or its piece at one end, given to an OS block, each half of a crossover given a block of its own, and a track split in two at its turnback. A row names its track by the end switches, and one that fits nothing stops with its list and line. `schematic tables` uses it; drawings are unchanged.
 
-Since 0.1.75 a script that imports the package can read a solved sheet's tracks and routes, with no file of its own. `schematic.plan_tracks` lists each track between its switches, helix and track ends (`tracks`), follows connectors to the next band, and names tracks by their end switches (`Track 1-2`, `Track 13 Spur 1`, `Track 5 Loop`), with parallel tracks numbered in the plan's order. `schematic.mast_routes` walks the routes from a switch leg: which buffer stops they end at, and which switches a train meets facing inside an interlocking. The levels, the helix tags, the interlockings and the length that holds a train are arguments. No command uses them yet, and drawings are unchanged.
+Since 0.1.75 a script that imports the package can read a solved sheet's tracks and routes, with no file of its own. `schematic.plan_tracks` lists each track between its switches, helix and track ends (`tracks`), follows connectors to the next band, and names tracks by their end switches (`Track 1-2`, `Track 13 Spur 1`, `Track 5 Loop`), with parallel tracks numbered in the plan's order. `schematic.mast_routes` walks the routes from a switch leg: which buffer stops they end at, and which switches a train meets facing inside an interlocking. The levels, the helix tags, the interlockings and the length that holds a train are arguments. `schematic tables` uses them; drawings are unchanged.
 
 Since 0.1.74 the two halves of a three-way in a `.any` plan do not depend on the order AnyRail writes the part's ends in, which can change on a save: the first half (`-1`, `T<n>`) has the right-hand leg, seen from the points, and the second (`-2`, `T<n>b`) the left-hand one.
 

@@ -9,6 +9,8 @@
     python3 -m schematic signals TABLES.xml GRAPH.json NAME OUT.json --data DIR [--numbers ..] [--lengths ..]
     python3 -m schematic propose GRAPH.json NAME OUT.json --data DIR --train-cm N [--ends WEST EAST]
                               the main line and the interlockings, to save in the plan overrides and correct
+    python3 -m schematic tables GRAPH.json NAME OUT.xml --data DIR [--logic STORE.xml]
+                              the JMRI tables: blocks, turnouts, sensors, signal heads and masts
     python3 -m schematic draw OUT.svg --data DIR GRAPH.json:NAME [GRAPH.json:NAME ...] [--no-preferences]
     python3 -m schematic detail OUT --data DIR GRAPH.json:NAME ... [--station NAME ...] [--switches N ... --name TITLE]
     python3 -m schematic cats OUT.xml --data DIR GRAPH.json:NAME ... [--band TITLE ...] [--bindings FILE.json]
@@ -26,7 +28,7 @@ import sys
 from pathlib import Path
 
 from . import (any_graph, anyplan, cats, detail, le, fingerprint, label_check, layers, like, panel_reader, pieces, plan_reader, propose,
-               report, sheet, signal_reader)
+               report, sheet, signal_reader, tables)
 from .core import SchematicError
 from .plan_reader import PlanError
 
@@ -49,6 +51,14 @@ def csv_args(a):
 
 def build(a):
     return sheet.build(inputs(a.inputs), a.data, preferences=not a.no_preferences, hints=a.with_hints)
+
+
+def _say(log):
+    """Print `log`, and a warning for each piece of the plan that could not be drawn."""
+    print("\n".join(log))
+    for line in log:
+        if ": not drawn, " in line:
+            print(f"warning: {line}", file=sys.stderr)
 
 
 def run(argv=None):
@@ -111,6 +121,14 @@ def run(argv=None):
     p.add_argument("--train-cm", type=float, required=True, metavar="N", help="the longest train, in cm of the plan")
     p.add_argument("--ends", nargs=2, metavar=("WEST", "EAST"),
                    help="the main line's two ends, a switch or a track end each, where the plan marks no main track")
+
+    p = sub.add_parser("tables", help="the JMRI tables of a plan: blocks, turnouts, sensors, signal heads and masts")
+    p.add_argument("graph")
+    p.add_argument("name", help="stem of the plan overrides file in --data, which holds the owner's facts")
+    p.add_argument("out")
+    p.add_argument("--data", required=True)
+    p.add_argument("--logic", metavar="STORE.xml",
+                   help="a file JMRI stored after discovering Signal Mast Logic: its logic is put in the tables")
 
     for name, helptext in (("draw", "draw the sheet"), ("report", "rule checks and drawing faults"),
                            ("fingerprint", "the grid as JSON, for golden tests")):
@@ -271,13 +289,12 @@ def run(argv=None):
             Path(a.out).write_text(json.dumps({"_layer": 1, "main_route": got.main_route,
                                                "interlockings": got.interlockings}, indent=1) + "\n")
             print("\n".join(got.log))
+        elif a.cmd == "tables":
+            _say(tables.write(a.graph, a.name, a.data, a.out, a.logic))
         elif a.cmd == "draw":
             s = build(a)
             s.write(a.out)
-            print("\n".join(s.log))
-            for line in s.log:
-                if ": not drawn, " in line:
-                    print(f"warning: {line}", file=sys.stderr)
+            _say(s.log)
             faults, text = label_check.report(a.out)
             print(text)
         elif a.cmd == "detail":

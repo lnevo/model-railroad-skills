@@ -102,6 +102,12 @@ class Intermediates(unittest.TestCase):
         west, _east = self.pairs({"1": "CP 1"}, mp=(7.0, 6.5))
         self.assertEqual((west["toward"], west["facing"], west["protects"]), ("3", "West", "East"))
 
+    def test_the_count_reaches_both_ends_of_its_last_track(self):
+        drawn = signal_plan.made([("T", "1B", "3A", 600.0)])
+        band = drawn.bands[0][1]
+        for u in ("1", "3"):                            # the plan may write the track either way round
+            self.assertEqual(mast_plan.node_mileposts(band | {"mp": {"T": ("1", 6.5, 0.5, u)}}), {"1": 6.5, "3": 7.0})
+
     def test_only_on_running_track_with_an_end_in_an_interlocking(self):
         self.assertEqual(self.pairs({}), [])
         self.assertEqual(self.pairs({"1": "CP 1"}, main=False), [])

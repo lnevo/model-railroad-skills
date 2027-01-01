@@ -81,7 +81,7 @@ class Example(unittest.TestCase):
             overrides = folder / "example.plan_overrides.json"
             graph.write_text(json.dumps(helpers.graph()))
             facts = json.loads((helpers.folder() / overrides.name).read_text())
-            route = facts.pop("main_route")
+            route, _ = facts.pop("main_route"), facts.pop("interlockings")
             overrides.write_text(json.dumps(facts))
             run = ["propose", str(graph), "example", str(out), "--data", tmp, "--train-cm", "100"]
             self.assertEqual(cli.run([*run, "--ends", "Summit", "22"]), 0)
