@@ -2,8 +2,8 @@
 
 panel() draws the plan's solved bands with le, under the names names() works out: each switch's turnout and OS block,
 a double crossover's corner blocks, each track's block and each mast with the blocks it stands between. It stops when
-the panel uses a name that is no bean of the tables, and when a mast is not in the one slot its rule gives it. A track
-name or block contents icon with no room is left off and said, as the panel works without it.
+the panel uses a name that is no bean of the tables, and when a mast is not in the one slot its rule gives it. A label
+or block contents icon with no room is left off and said, as the panel works without it.
 
 The user names of the turnouts and the masts are spelled here, for the beans too; a block has the block layer's.
 """
@@ -24,7 +24,7 @@ from .signal_systems import HIDDEN, System
 
 GRID = 48                                       # px per grid column and row: room for the labels and high masts
 INTERMEDIATE = "one-searchlight"                # an intermediate's kind (signal_systems.KINDS)
-Names = dict[str, dict[str, Any]]               # le's names, by band key
+Names = dict[str, dict[str, Any]]               # le's names, by band title
 
 
 class Drawing(NamedTuple):
@@ -70,7 +70,7 @@ def names(drawing: Drawing, masts: MastPlan, system: System) -> Names:
         got = drawing.layer.bands[bi]
         corners = {n: {p: b for p, b in xover_names(d, n).items() if p != "X"}
                    for n, d in band["nodes"].items() if d["kind"] == "dx"}
-        out[band_key(title)] = {
+        out[title] = {
             "turnouts": {n: turnout_name(number) for n, number in switches(band).items()},
             "os": {n: b for n, b in got["os"].items() if n not in corners},
             "xover_blocks": corners, "blocks": got["blocks"], "masts": _masts(drawing, bi, masts, system)}
@@ -82,7 +82,7 @@ def _share(bands: Bands, out: Names) -> None:
     """List the turnouts drawn twice: two switches of one number that are not one single crossover on one band."""
     drawn: Counter[str] = Counter()
     for title, band, _o in bands:
-        turnouts = out[band_key(title)]["turnouts"]
+        turnouts = out[title]["turnouts"]
         second = {max(n, m) for n, (_leg, m, _sid) in crossover_halves(band["nodes"], band["strands"]).items()}
         drawn.update(t for n, t in turnouts.items() if n not in second)
     for given in out.values():
@@ -118,21 +118,22 @@ def _masts(drawing: Drawing, bi: int, masts: MastPlan, system: System) -> list[d
 # ---------------------------------------------------------------- the panel
 
 def _labels_may_go(bands: Bands, given: Names) -> Bands:
-    """`bands` with le_labels that leave off a track name or block contents icon with no room; what the layer files say
-    of either stands."""
+    """`bands` with le_labels that leave off a label or block contents icon with no room, the track names first; what
+    the layer files say of these options stands."""
     out = []
     for title, band, o in bands:
         key = band_key(title)
         own = o.get("le_labels") or {}
         said = {*own, *(o.get("le_band_labels") or {}).get(key, {})}
-        may_go = {"names_last": True, "optional_block_contents": sorted(jmri_xml.band_blocks(given[key]))}
+        may_go = {"names_last": True, "faults_left_out": True,
+                  "optional_block_contents": sorted(jmri_xml.band_blocks(given[title]))}
         out.append((title, band, dict(o, le_labels={**{k: v for k, v in may_go.items() if k not in said}, **own})))
     return out
 
 
 def panel(root: ET.Element, drawing: Drawing, masts: MastPlan, system: System) -> tuple[ET.Element, list[str]]:
     """(the <LayoutEditor> element of `drawing`, every name it uses a bean of `root` and every mast in its slot; what
-    was left off it or stands over something else)."""
+    le says of the drawing: how to wire it, what was left off, what was moved)."""
     given = names(drawing, masts, system)
     le.check_names(drawing.bands, given)
     drawn = le.panel(_labels_may_go(drawing.bands, given), given, GRID, le_prefs.row(drawing.page, GRID),
@@ -143,7 +144,7 @@ def panel(root: ET.Element, drawing: Drawing, masts: MastPlan, system: System) -
     element = le.to_xml(drawn, drawing.title)
     on_switch = {mast_name(m["name"]): (turnout_name(m["switch"]), "turnout") for m in masts["home"]}
     mast_check.check_masts(element, {key: band["masts"] for key, band in given.items()}, on_switch, "the mast plan")
-    notes = [f"left off the panel: {line}" for line in (*drawn.names_skipped, *drawn.bcis_skipped)]
+    notes = [f"panel: {line}" for line in drawn.log]
     if close := [m["mast"] for m in drawn.masts if m["spot"][2] and not m["hidden"]]:
         notes.append(f"the panel has little room for the icon of {', '.join(close)}: move it in Layout Editor")
     return element, notes

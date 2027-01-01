@@ -97,12 +97,13 @@ def _with_mileposts(bands: plan_tracks.Bands, g: Mapping[str, Any], opts: Mappin
     return [(title, dict(band, mp=count), o) for title, band, o in bands]
 
 
-def _rails(g: Mapping[str, Any], opts: Mapping[str, Any], bands: plan_tracks.Bands) -> dict[int, direction_breaks.Rail]:
+def _rails(g: Mapping[str, Any], opts: Mapping[str, Any], bands: plan_tracks.Bands,
+           guessed: bool) -> dict[int, direction_breaks.Rail]:
     breaks = opts.get("direction_breaks")
     if breaks is None:
         breaks = [direction_breaks.edge_legs(g["nodes"], e) for e in direction_breaks.switch_tracks(g)
                   if e["u"] == e["v"]]
-    rail = direction_breaks.solve(g, opts, [tuple(b) for b in breaks], "direction_breaks")
+    rail = direction_breaks.solve(g, opts, [tuple(b) for b in breaks], "direction_breaks", guessed)
     return {bi: direction_breaks.band_rail(title, band, rail) for bi, (title, band, _o) in enumerate(bands)}
 
 
@@ -119,6 +120,7 @@ def read_plan(graph: str | Path, name: str, data: str | Path) -> Plan:
     opts = sheet.options(name, data, preferences=False)
     long_cm = train_cm(opts)
     asked = propose.propose(graph, opts, long_cm)
+    guessed = not opts.get("main_route")
     opts["main_route"] = asked.main_route
     g = sheet.prepare(graph, dict(opts), [])
     drawing = sheet.build([(graph, name)], data)
@@ -127,7 +129,7 @@ def read_plan(graph: str | Path, name: str, data: str | Path) -> Plan:
     levels = {title: level for level, (title, _b, _o) in enumerate(bands, 1)}
     joined = le.partners(bands)
     found = plan_tracks.tracks(bands, joined, dict.fromkeys(levels.values(), "Helix"), levels)
-    drawn = Drawn(bands, joined, found, levels, _rails(g, opts, bands))
+    drawn = Drawn(bands, joined, found, levels, _rails(g, opts, bands, guessed))
     _name_helixes(drawn, mileposts.helix_lengths([g], opts.get("helix_length_in"))[1])
     block_layer.name_tracks(found)
     numbers = [tables_panel.switches(band) for _t, band, _o in bands]

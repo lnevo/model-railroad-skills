@@ -77,7 +77,10 @@ Since 0.1.53 the solve draws the same sheets faster than 0.1.52 did: the column 
 Since 0.1.85 the file `schematic tables` writes also holds the Layout Editor panel, drawn as `schematic le` draws it and bound to the blocks, turnouts and masts of the same file, so stock JMRI 5.16 needs only the one file. It stops, with the reason, when a mast fits no slot.
 
 - The panel is named by the first line of the sheet's `title`, or `NAME` when there is none. Its rows are 48 px apart; the `le_` preferences hold, `le_row` too.
-- A track name or block contents icon with no clean spot is left off, and mast icons short of room are named: move them in Layout Editor.
+- A label or block contents icon with no clean spot is left off, and mast icons short of room are named: move them in Layout Editor.
+- It prints what `schematic le` does of the drawing, such as a crossover half to wire reversed.
+- Two levels may share the first word of their names, or a level be in two pieces. A preference given by that word goes to both.
+- A direction break may be on any track of a loop that holds other switches. Without `main_route`, `left_end` says which way is west where it is given.
 
 Since 0.1.84 `schematic tables` writes the JMRI tables of a plan: an occupancy block for every piece of track, a turnout for every switch, sensors, virtual signal heads and signal masts. The file holds no Signal Mast Logic yet. The facts only the owner knows are keys of `NAME.plan_overrides.json`, beside `main_route`. The longest train must always be given; the others only when the plan needs them:
 
