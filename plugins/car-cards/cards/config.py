@@ -5,6 +5,7 @@ defaults; a key the file does not know is refused, so a typo is caught rather th
 """
 from __future__ import annotations
 
+import re
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -40,6 +41,13 @@ aliases = {{ Boxcar = "Box Car", Flatcar = "Flat Car", Tank = "Tank Car", Coal =
 # words = ["covered", "cement"]  # any of these in the car's note on the review page
 # label = "Cov Hopper"
 
+[waybills]
+form = "Form WB-1    Rev A" # small print at the foot of each waybill
+logo = ""                  # a PNG for a station with no logo of its own; empty uses the railroad's
+logos = {{}}                 # a station's own logo, e.g. {{ "Hilltop Mine" = "logos/hilltop.png" }}
+colors = {{}}                # more accent colors, or other shades, e.g. {{ teal = "008080" }}
+staging_in_out = false     # true: a STAGING track's spot prints IN on an empty bill, OUT on a freight bill
+
 [review]
 blur_threshold = 600.0     # photos sharper than this pass; lower it if good photos are flagged blurry
 flag_words = []            # words that must never print; a photo whose text holds one is flagged
@@ -55,6 +63,12 @@ DEFAULTS: dict = {
     "roads": {"known": [], "display": {}, "aliases": {}, "context": {}},
     "car_types": {"aliases": {"Boxcar": "Box Car", "Flatcar": "Flat Car", "Tank": "Tank Car", "Coal": "Hopper"}},
     "descriptions": [],
+    "waybills": {
+        "form": "Form WB-1    Rev A", "logo": "", "logos": {}, "staging_in_out": False,
+        "colors": {"pink": "FFC0CB", "red": "E03C31", "orange": "F5A623", "yellow": "FFE135", "green": "4CAF50",
+                   "blue": "3F6FD8", "purple": "8E5BB5", "brown": "8B5A2B", "black": "000000", "white": "FFFFFF",
+                   "lightblue": "ADD8E6", "lightgrey": "D3D3D3"},
+    },
     "review": {"blur_threshold": 600.0, "flag_words": []},
     "locos": {
         "model_words": ["EMD", "ALCO", "LOCOMOTIVE", "DIESEL", "HORSEPOWER", "GP", "SD", "SW", "RS", "FA", "FB"],
@@ -63,7 +77,8 @@ DEFAULTS: dict = {
 }
 # Sheet keys beyond "preset" are optional overrides of the preset's measurements, in inches
 # (layout.SheetSpec field names). They are checked by layout, not here.
-OPEN_TABLES = {("sheet",), ("roads", "display"), ("roads", "aliases"), ("roads", "context"), ("car_types", "aliases")}
+OPEN_TABLES = {("sheet",), ("roads", "display"), ("roads", "aliases"), ("roads", "context"), ("car_types", "aliases"),
+               ("waybills", "logos"), ("waybills", "colors")}
 
 
 @dataclass(frozen=True)
@@ -92,6 +107,11 @@ class Config:
     flag_words: tuple[str, ...]
     loco_model_words: tuple[str, ...]
     loco_default_type: str
+    waybill_form: str
+    waybill_logo: Path | None
+    waybill_logos: dict[str, Path]  # station name -> its logo
+    waybill_colors: dict[str, str]  # lower-case color name -> RRGGBB
+    waybill_staging_in_out: bool
     raw: dict = field(repr=False, default_factory=dict)
 
     def display_road(self, marks: str) -> str:
@@ -126,6 +146,26 @@ def _merge(base: dict, over: dict, where: tuple = ()) -> dict:
     return out
 
 
+def _waybills(raw: dict, root: Path) -> dict:
+    """The [waybills] table as Config fields, checked."""
+    for key in ("form", "logo"):
+        if not isinstance(raw[key], str):
+            raise SystemExit(f"{FILE_NAME}: waybills.{key} must be text")
+    if not isinstance(raw["staging_in_out"], bool):
+        raise SystemExit(f"{FILE_NAME}: waybills.staging_in_out must be true or false")
+    for name, path in raw["logos"].items():
+        if not isinstance(path, str) or not path:
+            raise SystemExit(f"{FILE_NAME}: waybills.logos {name!r} must be the path of a picture")
+    colors = {}
+    for name, value in raw["colors"].items():
+        if not isinstance(value, str) or not re.fullmatch(r"#?[0-9A-Fa-f]{6}", value):
+            raise SystemExit(f"{FILE_NAME}: waybills.colors {name!r} must be six hex digits, such as 3F6FD8")
+        colors[name.strip().lower()] = value.removeprefix("#").upper()
+    return {"waybill_form": raw["form"], "waybill_logo": root / raw["logo"] if raw["logo"] else None,
+            "waybill_logos": {name.strip(): root / path for name, path in raw["logos"].items()},
+            "waybill_colors": colors, "waybill_staging_in_out": raw["staging_in_out"]}
+
+
 def from_dict(data: dict, root: Path) -> Config:
     raw = _merge(DEFAULTS, data)
     rr, roads, types, review, locos = raw["railroad"], raw["roads"], raw["car_types"], raw["review"], raw["locos"]
@@ -144,7 +184,8 @@ def from_dict(data: dict, root: Path) -> Config:
         road_aliases=dict(roads["aliases"]), road_context=dict(roads["context"]),
         car_type_aliases=dict(types["aliases"]), descriptions=tuple(rules),
         blur_threshold=float(review["blur_threshold"]), flag_words=tuple(review["flag_words"]),
-        loco_model_words=tuple(locos["model_words"]), loco_default_type=locos["default_type"], raw=raw)
+        loco_model_words=tuple(locos["model_words"]), loco_default_type=locos["default_type"],
+        **_waybills(raw["waybills"], root), raw=raw)
 
 
 def load(root: Path) -> Config:

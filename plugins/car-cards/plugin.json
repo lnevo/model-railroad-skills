@@ -1,8 +1,8 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "car-cards",
-  "version": "0.1.0",
-  "description": "Turn phone photos of model railroad cars and locomotives into printed car cards: crop, read the lettering, review on one page, and print nine to a sheet.",
+  "version": "0.2.0",
+  "description": "Turn phone photos of model railroad cars and locomotives into printed car cards: crop, read the lettering, review on one page, and print nine to a sheet. Also prints waybills and train cards from a list.",
   "author": {
     "name": "lnevo"
   },

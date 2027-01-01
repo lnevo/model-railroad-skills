@@ -1,5 +1,7 @@
 # Printing
 
+This page is about car and locomotive cards. Waybills and train cards print on the same stock, with the same calibration and print settings; see `waybills.md`.
+
 `cards print` writes a Word file of cards, nine to a US Letter page. Print a test on plain paper before the stock.
 
 ## The poker-3x3 preset

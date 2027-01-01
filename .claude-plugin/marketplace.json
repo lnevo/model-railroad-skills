@@ -15,7 +15,7 @@
     {
       "name": "car-cards",
       "source": "./plugins/car-cards",
-      "description": "Turn phone photos of model railroad cars and locomotives into printed car cards: crop, read the lettering, review on one page, and print nine to a sheet."
+      "description": "Turn phone photos of model railroad cars and locomotives into printed car cards: crop, read the lettering, review on one page, and print nine to a sheet. Also prints waybills and train cards from a list."
     },
     {
       "name": "schematic-maps",

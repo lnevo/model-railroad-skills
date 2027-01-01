@@ -14,13 +14,16 @@ Turn phone photos of your model railroad cars and locomotives into printed car c
 - Give locomotives an even grey backdrop instead of the freight-car crop.
 - Keep your approved cars and locomotives in two plain CSV files.
 - Print the cards not yet printed, nine to a sheet, as a Word file, with your logo and form number; print a calibration page to check your stock.
+- Print waybills from a list of shipments, on the same stock: an empty bill and a freight bill for each.
+- Print train cards from a list of trains: work orders and ruled lines in place of the picture.
 
 ## Can't do
 
 - Read a locomotive's model, builder or DCC address from the photo: you type those in.
 - Read lettering it has not been tuned for every time. The OCR window was tuned on one kind of car; other cars may read nothing, and then the photo check and your edits fill the gaps.
 - Crop photos taken without a plain backdrop and a piece of track under the car.
-- Make waybills, switch lists or train cards, or send cars to an operations program.
+- Make switch lists, choose which shipments to run, or read shipments and trains from an operations program: you give it the list as a JSON or CSV file.
+- Send cars to an operations program.
 
 ## What you need
 
@@ -75,13 +78,17 @@ python3 -m venv .venv
 | `cards records BATCH [--dry-run]` | Writes approved rows to `data/cars.csv` and `data/locos.csv` |
 | `cards locos set ID COL=VALUE..` / `cards locos status` | Locomotive details |
 | `cards print [--calibrate] [--all] [--mark-printed]` | Builds `output/cards_<date>.docx` |
+| `cards waybills FILE [--only CODE,...] [--out PATH]` | Builds `output/waybills_<date>.docx` from a list of shipments |
+| `cards trains FILE [--out PATH]` | Builds `output/trains_<date>.docx` from a list of trains |
 | `cards status` | Batches, fleet and cards waiting to print |
 
 On Windows, run `.venv\Scripts\python -m cards` with `PYTHONPATH` set to the plugin folder.
 
+The columns of the two lists are in [`skills/car-cards/references/waybills.md`](skills/car-cards/references/waybills.md), with the functions to call from your own Python program.
+
 ## Settings
 
-`cards.toml` in your card folder: railroad name, logo, form number, sheet preset and measurements, your reporting marks and how they print (`NW` → `N&W`), OCR misreads to fix, car types, description rules, the blur threshold, and words that must never print. Every key has a default. See [`skills/car-cards/references/settings.md`](skills/car-cards/references/settings.md).
+`cards.toml` in your card folder: railroad name, logo, form number, sheet preset and measurements, your reporting marks and how they print (`NW` → `N&W`), OCR misreads to fix, car types, description rules, the waybills' form number, logos and colors, the blur threshold, and words that must never print. Every key has a default. See [`skills/car-cards/references/settings.md`](skills/car-cards/references/settings.md).
 
 ## Tests
 
