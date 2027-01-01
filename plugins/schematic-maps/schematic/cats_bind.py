@@ -3,7 +3,8 @@
 Bindings (optional, `panel(bands, bindings=...)`, the command's --bindings FILE.json) tie the panel to the
 layout's devices; every name in them must exist in the panel, or it is an error:
 
-    {"switches": {"LABEL" or "LABEL/ALIAS": {"block": "OS name", "normal": "B" or "C", "label": "shown text",
+    {"signal_logic": "jmri" or "cats",                       (who works the signals; "jmri" when not given)
+     "switches": {"LABEL" or "LABEL/ALIAS": {"block": "OS name", "normal": "B" or "C", "label": "shown text",
                                               "corners": {"A": block, "B": .., "C": .., "D": .., "X": middle} or "one",
                                               "routes": {"B": {"ROUTECOMMAND": IO, "SELECTEDREPORT": IO}, "C": {..}}}},
      "blocks":   {"BLOCK": {"name": "layout name", "station": "..", "discipline": "CTC", "occupied": IO, "unoccupied": IO}},
@@ -38,6 +39,7 @@ from collections import defaultdict
 
 from .cats_grid import OPPOSITE
 from .cats_px import LOC_XY
+from .cats_templates import LOGICS
 from .core import XOVER_ONE, SchematicError, check_default_xovers, other_names, switch_ref
 
 __all__ = [
@@ -83,8 +85,11 @@ def check_bindings(b):
         if unknown:
             raise SchematicError(f"{where}: unknown field {', '.join(sorted(unknown))} (fields: {', '.join(allowed)})")
         return {k: v for k, v in obj.items() if not k.startswith("_")}
-    b = fields(b, ("switches", "blocks", "masts", "tracks"), "bindings")
-    out = {"switches": {}, "blocks": {}, "masts": {}, "tracks": _track_names(b.get("tracks") or {})}
+    b = fields(b, ("signal_logic", "switches", "blocks", "masts", "tracks"), "bindings")
+    logic = b.get("signal_logic", LOGICS[0])
+    if logic not in LOGICS:
+        raise SchematicError(f"bindings signal_logic {logic!r} is none of {', '.join(LOGICS)}")
+    out = {"signal_logic": logic, "switches": {}, "blocks": {}, "masts": {}, "tracks": _track_names(b.get("tracks") or {})}
     section = lambda name: fields(b.get(name) or {}, [k for k in (b.get(name) or {})], f"bindings {name}")
     for key, e in section("switches").items():
         e = fields(e, ("block", "normal", "routes", "label", "corners"), f"switch {key}")

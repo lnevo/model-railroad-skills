@@ -29,7 +29,7 @@ from pathlib import Path
 
 from . import (any_graph, anyplan, cats, detail, le, fingerprint, label_check, layers, like, panel_reader, pieces, plan_reader, propose,
                report, sheet, signal_reader, tables)
-from .cats_templates import basic_templates
+from .cats_templates import signal_templates
 from .core import SchematicError
 from .plan_reader import PlanError
 
@@ -129,7 +129,8 @@ def run(argv=None):
     p.add_argument("out")
     p.add_argument("--data", required=True)
     p.add_argument("--logic", metavar="STORE.xml",
-                   help="a file JMRI stored after discovering Signal Mast Logic: its logic is put in the tables")
+                   help="a file JMRI stored after discovering Signal Mast Logic: its logic is put in the tables "
+                        "(not when the plan overrides have signal_logic cats)")
     p.add_argument("--cats-bindings", metavar="OUT.json",
                    help="also write the bindings of a CATS panel to the same devices, for `cats --bindings`")
 
@@ -160,7 +161,7 @@ def run(argv=None):
     p.add_argument("--discipline", default="CTC", choices=cats.DISCIPLINES, help="the blocks' CATS discipline (default CTC)")
     p.add_argument("--bindings", help="JSON: switch routes, block sensors and names, masts (see the README)")
     p.add_argument("--templates-from", help="a CATS panel whose SIGNALTEMPLATE and JMRINAME elements are copied in "
-                        "(default: the plugin's own templates, for JMRI's basic signals)")
+                        "(default: the plugin's own templates)")
     p.add_argument("--cells-per-unit", type=int,
                    help="CATS cells per schematic grid unit, 1 or an even number: 2 (default) leaves a free row under "
                         "each track for its name; 1 is half the size each way, with names placed on the track, to fit "
@@ -359,7 +360,7 @@ def run(argv=None):
             if fit:
                 cats.check_fit(pnl, *fit)
             if not a.templates_from:
-                header = basic_templates({s["template"] for s in pnl.signals.values()})
+                header = signal_templates({s["template"] for s in pnl.signals.values()}, pnl.signal_logic)
             cats.write(pnl, a.out, a.discipline, header, window)
             cols, rows = cats.shown(pnl)
             print(", ".join(t for t, _, _ in bands) + ": " + cats.summary(pnl) +

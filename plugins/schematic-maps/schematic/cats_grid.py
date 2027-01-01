@@ -11,6 +11,7 @@ drawn as its X with a crossing edge in the middle; a turnback is a vertical run 
 import math
 from collections import defaultdict
 
+from .cats_templates import LOGICS
 from .core import SchematicError
 
 __all__ = [
@@ -234,6 +235,7 @@ class Panel:
         self.pending = None                 # compact panels: label requests, placed at the end
         self._parent = {}
         # bindings (empty without them)
+        self.signal_logic = LOGICS[0]       # who works the signals
         self.block_info = {}                # block root -> {"station", "discipline", "occupied", "unoccupied"}
         self.route_io = {}                  # (cell, edge) of points -> {route edge: [(tag, IO)]}
         self.signals = {}                   # (cell, edge) -> {"name", "loc", "orient", "pantype", "template"}

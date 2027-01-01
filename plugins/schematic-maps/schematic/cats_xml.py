@@ -5,11 +5,12 @@ import xml.etree.ElementTree as ET
 
 from .cats_bind import DISCIPLINES
 from .cats_grid import EDGE_ORDER, ENDS, neighbour
+from .cats_templates import DIVERGING_SPEED
 from .core import SchematicError
 
 __all__ = [
-    "boundaries", "edge_meetings", "dangling", "lone_blocks", "HEADER_FONTS", "header_from", "set_io", "to_xml",
-    "write"
+    "boundaries", "edge_meetings", "dangling", "lone_blocks", "HEADER_FONTS", "header_from", "set_io",
+    "to_xml", "write"
 ]
 
 
@@ -102,6 +103,13 @@ def set_io(parent, tag, io):
         io["command"]
 
 
+def _diverging(P, cell):
+    """The tracks of `cell` that leave switch points by a route that is not the normal one."""
+    ends = {frozenset((edge, far)) for (c, edge), pt in P.points.items() if c == cell
+            for far, normal in pt["routes"] if not normal}
+    return {t for t in P.cells.get(cell, {}) if frozenset(ENDS[t]) in ends}
+
+
 def to_xml(P, discipline="CTC", header=(), window=None):
     """The panel as a CATS Designer document (an ElementTree root). `header`: SIGNALTEMPLATE and JMRINAME
     elements to copy in (header_from). `window`: (width, height) in pixels of the window CATS opens the panel in,
@@ -149,8 +157,9 @@ def to_xml(P, discipline="CTC", header=(), window=None):
         tracks = P.cells.get(cell, {})
         if tracks:
             grp = ET.SubElement(sec, "TRACKGROUP")
+            slow = _diverging(P, cell) if P.signal_logic == "cats" else ()       # CATS picks an aspect by speed
             for t in sorted(tracks, key=list(ENDS).index):
-                ET.SubElement(grp, "TRACK").text = t
+                ET.SubElement(grp, "TRACK", {"SPEED": DIVERGING_SPEED} if t in slow else {}).text = t
             for edge in EDGE_ORDER:
                 if not any(edge in ENDS[t] for t in tracks):
                     continue

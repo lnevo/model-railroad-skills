@@ -5,6 +5,8 @@ bindings() reads each device from the finished tables: a switch's turnout, a blo
 they go comes from the plan they were made from: the block of every track (`tracks`) and the place of every mast
 (`place`), by the plan's track ids, which a CATS panel of the same plan and layer files has too.
 
+`signal_logic` in them says who works the signals, and each mast names its template (cats_templates).
+
 Each route is reported by the turnout's own state in JMRI. That state is its feedback where the tables give it feedback
 sensors, and the last command where not. CATS moves only the points that were clicked when a route has no report, so
 without one a crossover's other half would stay as it was.
@@ -12,25 +14,21 @@ without one a crossover's other half would stay as it was.
 from __future__ import annotations
 
 import xml.etree.ElementTree as ET
-from collections.abc import Mapping
 from typing import Any
 
-from . import jmri_xml, tables_panel
+from . import cats_templates, jmri_xml, tables_panel
 from .cats_devices import BASIC_TEMPLATES, occupancy_spec, split_system_name, turnout_routes
 from .core import crossover_halves, through_leg
 from .mast_plan import MastPlan
 from .plan_tracks import Band, strands_at
 from .signal_systems import System
 
-# {signal system folder: {its mast type: CATS signal template}}. A template names the aspects CATS sets, so it holds for
-# one system only; a mast of a type with none is on the panel, and CATS does not set it.
-TEMPLATES: Mapping[str, Mapping[str, str]] = {"basic": BASIC_TEMPLATES}
-
 
 def bindings(root: ET.Element, drawing: tables_panel.Drawing, masts: MastPlan,
-             system: System) -> tuple[dict[str, Any], list[str]]:
+             system: System, signal_logic: str = cats_templates.LOGICS[0]) -> tuple[dict[str, Any], list[str]]:
     """(the bindings of the tables `root`, made from `drawing` and `masts`; what the owner must know of them)."""
-    out: dict[str, Any] = {"switches": {}, "blocks": _blocks(root), "tracks": {}, "masts": {}}
+    out: dict[str, Any] = {"signal_logic": signal_logic, "switches": {}, "blocks": _blocks(root), "tracks": {},
+                           "masts": _masts(drawing, masts, system)}
     middles = []
     turnouts = {jmri_xml.user_name(t): jmri_xml.system_name(t) for t in jmri_xml.beans(root, "turnouts", "turnout")}
     for bi, (_title, band, _o) in enumerate(drawing.bands):
@@ -48,13 +46,9 @@ def bindings(root: ET.Element, drawing: tables_panel.Drawing, masts: MastPlan,
             else:
                 entry["block"] = got["os"][n]
             out["switches"][label] = entry
-    out["masts"], types = _masts(drawing, masts, system)
     notes = []
     if middles:
         notes.append(f"CATS bindings: {', '.join(middles)}, the middle of a double crossover, has no detector")
-    if types:
-        notes.append(f"CATS bindings: no CATS signal template for {system.folder} {', '.join(types)}: these signals are "
-                     "on the CATS panel, but CATS does not set them")
     return out, notes
 
 
@@ -73,18 +67,14 @@ def _blocks(root: ET.Element) -> dict[str, dict[str, Any]]:
     return {name: occupancy_spec(*split_system_name(sensors[user]), user) for name, user in users.items()}
 
 
-def _masts(drawing: tables_panel.Drawing, masts: MastPlan, system: System) -> tuple[dict[str, Any], list[str]]:
-    """({mast: its binding}, the mast types with no template). A hidden mast only ends a route in JMRI: it is left out."""
+def _masts(drawing: tables_panel.Drawing, masts: MastPlan, system: System) -> dict[str, Any]:
+    """{mast: its binding}. A hidden mast only ends a route in JMRI: it is left out."""
     out: dict[str, Any] = {}
-    lost = set()
 
     def add(name: str, kind: str, place: dict[str, str]) -> None:
         made = system.masts[kind]
-        out[name] = {"name": tables_panel.mast_name(name), "place": {**place, "heads": made.heads}}
-        if template := TEMPLATES.get(system.folder, {}).get(made.name):
-            out[name]["template"] = template
-        else:
-            lost.add(made.name)
+        out[name] = {"name": tables_panel.mast_name(name), "place": {**place, "heads": made.heads},
+                     "template": BASIC_TEMPLATES.get(made.name, made.name)}
 
     for m in masts["home"]:
         add(m["name"], m["kind"], {"track": m["strand"], "to": m["node"], "at": "near", "switch": m["switch"],
@@ -94,4 +84,4 @@ def _masts(drawing: tables_panel.Drawing, masts: MastPlan, system: System) -> tu
         strand = strands_at(drawing.bands[x["band"]][1]["nodes"][node])[leg]
         add(x["name"], tables_panel.INTERMEDIATE, {"track": strand, "to": node, "at": "far", "switch": x["toward"],
                                                    "dir": x["dir"]})
-    return out, sorted(lost)
+    return out

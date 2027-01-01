@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 
 import helpers
 import xover_legs
-from schematic import cats, cats_grid, cats_tables, cli, sheet, tables
+from schematic import cats, cats_grid, cats_tables, cats_templates, cli, sheet, tables
 from schematic.core import SchematicError
 from schematic.signal_systems import SYSTEMS
 from test_tables import facts, plan
@@ -32,7 +32,7 @@ def crossings():
 def made(got, given):
     """(the tables, the bindings, the notes) of plan `got` with the facts `given`."""
     root = tables.tables(got, given)[0]
-    return (root, *cats_tables.bindings(root, got.drawing, got.masts, given.system))
+    return (root, *cats_tables.bindings(root, got.drawing, got.masts, given.system, given.signal_logic))
 
 
 def beyond(P, cell, edge):
@@ -107,20 +107,78 @@ class Names(unittest.TestCase):
         self.assertEqual(b["blocks"]["OS 6a"]["occupied"],
                          {"DECADDR": "9", "JMRIPREFIX": "M2S", "USER_NAME": "OS 6a occupied", "command": "close"})
 
-    def test_a_system_with_no_cats_template_is_said_and_not_bound(self):
-        for name in SYSTEMS:
-            _root, b, notes = made(plan(), facts(signal_system=name))
-            given = {m.get("template") for m in b["masts"].values()}
-            said = any("no CATS signal template for " in n for n in notes)
-            self.assertEqual((given, said), ({"single", "double"}, False) if name == "basic" else ({None}, True), name)
-
     def test_bindings_of_another_plan_stop(self):
         _root, b, _notes = made(plan(), facts())
         for changed, message in (({"tracks": {"e99": "Track 9"}}, "bindings name track e99, which no drawn band has"),
                                  ({"tracks": {"e0": ""}}, "give a block name for each track id"),
+                                 ({"signal_logic": "both"}, "bindings signal_logic 'both' is none of jmri, cats"),
                                  ({"masts": {"2R": {"place": {"track": "e0"}}}}, "mast 2R: its place needs")):
             with self.subTest(message), self.assertRaisesRegex(SchematicError, message):
                 cats.panel(plan().drawing.bands, bindings=b | changed)
+
+
+class SignalLogic(unittest.TestCase):
+    def test_every_mast_has_a_template_with_its_heads(self):
+        for name in SYSTEMS:
+            with self.subTest(name):
+                _root, b, _notes = made(plan(), facts(signal_system=name))
+                used = {m["template"]: m["place"]["heads"] for m in b["masts"].values()}
+                got = {e.get("TEMPLATENAME"): int(e.get("TEMPLATEHEADS")) for e in
+                       cats_templates.signal_templates(used, "cats")}
+                self.assertEqual(got, used)
+
+    def test_a_template_names_an_aspect_and_its_lights_for_every_indication(self):
+        for logic in cats_templates.LOGICS:
+            for el in cats_templates.signal_templates(cats_templates.TEMPLATES, logic):
+                with self.subTest(el.get("TEMPLATENAME"), logic=logic):
+                    colours = dict(el.find("ASPECTMAP").attrib)
+                    self.assertEqual(colours.pop("HOLD_ONLY", None), "true" if logic == "jmri" else None)
+                    colours.pop("ADVANCE", None)
+                    self.assertEqual(len(colours), 30)
+                    self.assertEqual({el.get(tag) for tag in colours},
+                                     set(cats_templates.TEMPLATES[el.get("TEMPLATENAME")].looks))
+                    self.assertEqual({len(c.split("|")) for c in colours.values()}, {int(el.get("TEMPLATEHEADS"))})
+                    self.assertEqual((el.get("R281") == "Stop", el.get("R292")), (False, "Stop"))
+
+    def test_only_diverging_tracks_have_a_speed_and_only_when_cats_sets_the_signals(self):
+        for got, given in ((plan(), facts()), crossings()):
+            for logic in cats_templates.LOGICS:
+                for scale in (1, 2):
+                    with self.subTest(logic=logic, scale=scale):
+                        b = made(got, given._replace(signal_logic=logic))[1]
+                        doc = cats.to_xml(cats.panel(got.drawing.bands, scale=scale, bindings=b), header=TEMPLATES)
+                        slow, diverging = set(), set()
+                        for cell in doc.iter("SECTION"):
+                            at = cell.get("X"), cell.get("Y")
+                            for t in cell.iter("TRACK"):
+                                if t.attrib:
+                                    self.assertEqual(t.attrib, {"SPEED": "Medium"})
+                                    slow.add((at, frozenset(cats.ENDS[t.text])))
+                            for edge in cell.iter("SEC_EDGE"):
+                                diverging |= {(at, frozenset((edge.get("EDGE"), r.get("ROUTEID"))))
+                                              for r in edge.iter("ROUTEINFO") if not r.get("NORMAL")}
+                        self.assertTrue(diverging)
+                        self.assertEqual(slow, diverging if logic == "cats" else set())
+
+    def test_an_aspect_is_turned_off_for_jmri_only(self):
+        for logic, off in (("jmri", {"Restricting"}), ("cats", set())):
+            root = tables.tables(plan(), facts(signal_system="BNSF-1996", signal_logic=logic))[0]
+            self.assertEqual({e.text for e in root.iter("disabledAspect")}, off)
+
+    def test_cats_and_signal_mast_logic_do_not_both_set_a_mast(self):
+        with TemporaryDirectory() as folder:
+            graph = Path(folder) / "g.json"
+            graph.write_text(json.dumps(helpers.graph()))
+            said = {}
+            for logic in ("cats", "both"):
+                (Path(folder) / "x.plan_overrides.json").write_text(
+                    json.dumps(helpers.example.OVERRIDES | {"signal_logic": logic}))
+                with self.assertRaises(SchematicError) as stopped:
+                    tables.write(graph, "x", folder, Path(folder) / "t.xml", logic="store.xml")
+                said[logic] = str(stopped.exception)
+            self.assertIn("a mast has one owner. Leave out --logic", said["cats"])
+            self.assertEqual(said["both"], "signal_logic 'both' is none of jmri, cats")
+            self.assertFalse((Path(folder) / "t.xml").exists())
 
 
 class Command(unittest.TestCase):
@@ -137,6 +195,7 @@ class Command(unittest.TestCase):
             doc = ET.parse(panel).getroot()
         held = {e.get("TEMPLATENAME"): int(e.get("TEMPLATEHEADS")) for e in doc.iter("SIGNALTEMPLATE")}
         self.assertEqual(held, {"single": 1, "double": 2})
+        self.assertEqual({e.get("HOLD_ONLY") for e in doc.iter("ASPECTMAP")}, {"true"})
         self.assertEqual({e.text for e in doc.iter("PHYSIGNAL")}, set(held))
         self.assertIn("bound: 36 block sensors, 15 switch points, 22 masts", out.getvalue())
 

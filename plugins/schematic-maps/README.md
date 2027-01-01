@@ -78,7 +78,8 @@ Since 0.1.86 `schematic tables` also writes the bindings of a CATS panel, with `
 
 - The blocks and the closed leg of each switch are those of the Layout Editor panel. A track too short for a block of its own between its neighbours gets more cells. The middle of a double crossover (`OS 6 X`) has no detector.
 - CATS reads a switch from its turnout's state in JMRI: from the sensors given as `feedback`, or the last command where there are none.
-- The CATS panel holds the signal templates its masts use, `single` and `double`, for the `basic` signal system only (see the table below). With `--templates-from` they come from that panel instead. Hidden masts are left out.
+- The CATS panel holds the signal templates its masts use: `single` and `double` for the `basic` signal system, and one named as the JMRI mast type for the others. With `--templates-from` they come from that panel instead, and `signal_logic` does not change them. Hidden masts are left out.
+- `signal_logic`, below, says whether JMRI or CATS works the signals. Write the tables and the panel again when you change it.
 - CATS reads internal, MQTT and LCC names as JMRI writes them. Load the tables before the CATS panel.
 
 Since 0.1.85 the file `schematic tables` writes also holds the Layout Editor panel, drawn as `schematic le` draws it and bound to the blocks, turnouts and masts of the same file, so stock JMRI 5.16 needs only the one file. It stops, with the reason, when a mast fits no slot.
@@ -96,6 +97,7 @@ Since 0.1.84 `schematic tables` writes the JMRI tables of a plan: an occupancy b
 "interlockings": {"1": "West", "2": "West"},
 "direction_breaks": [["4B", "9A"]],
 "signal_system": "basic",
+"signal_logic": "jmri",
 "connections": {"M2": "mqtt", "L": "lcc"},
 "devices": {
   "turnouts": {"6": "M2T60"},
@@ -118,14 +120,31 @@ Since 0.1.84 `schematic tables` writes the JMRI tables of a plan: an occupancy b
 
 `signal_system` is your choice. The masts stand in the same places with each; only what they can show differs. `schematic/signal_systems.py` holds them as data, and another of JMRI's systems is one more entry.
 
-| `signal_system` | Where a route can diverge | Default thrown speed | CATS signal templates | Known limit |
-|---|---|---|---|---|
-| `basic` (used when none is given) | two heads | Restricted | `single`, `double` | no warning that the next signal shows Approach or a diverging route |
-| `CSX-1998` | two heads | Medium | none: shown, not set by CATS | a diverging route can show an aspect for a straight one, depending on the next signal; on a two-head dwarf a straight route up to a Stop shows a diverging aspect |
-| `CSX-1998-three-heads` | three heads on a high mast, two on a dwarf | Medium | none: shown, not set by CATS | the same two limits, on two-head dwarfs only |
-| `BNSF-1996` | two heads | Medium | none: shown, not set by CATS | JMRI has no dwarf of it, so a dwarf is drawn as a high signal; two aspects flash, so the heads must be able to. Restricting is turned off on one-head masts |
+| `signal_system` | Where a route can diverge | Default thrown speed | Known limit with Signal Mast Logic |
+|---|---|---|---|
+| `basic` (used when none is given) | two heads | Restricted | no warning that the next signal shows Approach or a diverging route |
+| `CSX-1998` | two heads | Medium | a diverging route can show an aspect for a straight one, depending on the next signal; on a two-head dwarf a straight route up to a Stop shows a diverging aspect |
+| `CSX-1998-three-heads` | three heads on a high mast, two on a dwarf | Medium | the same two limits, on two-head dwarfs only |
+| `BNSF-1996` | two heads | Medium | JMRI has no dwarf of it, so a dwarf is drawn as a high signal; two aspects flash, so the heads must be able to. Restricting is turned off on one-head masts |
 
 With every one of them, Signal Mast Logic does not hold opposing trains apart between two sidings: it knows no direction of traffic.
+
+`signal_logic` (since 0.1.86) says who works the signals of a railroad with a CATS panel. A mast has one owner:
+
+- `jmri` (used when none is given): JMRI's Signal Mast Logic sets every signal, and CATS only holds a signal at Stop and releases it. Every template has `HOLD_ONLY="true"`. Any signal system works.
+- `cats`: CATS sets every signal, and the tables hold no Signal Mast Logic: `--logic` stops with a message. Do not discover any in JMRI. Signals work only while CATS runs.
+
+With `cats`, CATS picks the aspect from the speed of the route up to the next signal and that of the route past it. The panel gives each diverging track, the one a switch takes when thrown, `SPEED="Medium"`, which is also what CATS takes for one with no speed. All other track is at normal speed. You can set `Limited` or `Slow` in Designer. Not every aspect can be shown:
+
+| `signal_system` | Known limit when CATS sets the signals |
+|---|---|
+| `basic` | no warning that the next signal shows Approach or a diverging route |
+| `CSX-1998` | a diverging route on two heads shows Medium Approach when the next signal is at Stop and when its route diverges too, and on a high mast also when it is at Approach. A two-head dwarf has no Approach or Advance Approach: a straight route shows Slow Approach or Medium Advance Approach instead. A two-head high mast stays at Stop for a route at `Slow` |
+| `CSX-1998-three-heads` | the same on two-head dwarfs; the three-head masts show all the speeds |
+| `BNSF-1996` | dwarfs and flashing aspects as above. The aspects that need more than CATS's four speeds are not used: Advance Approach, Approach Restricting, and Diverging Clear for 50 MPH |
+
+- A signal shows Restricting for a route with no signal beyond it, such as one to a buffer stop, and for a call-on. `basic`, and the two-head and three-head masts of CSX-1998, have no Restricting, so they stay at Stop.
+- A one-head mast has no diverging aspect in any of the systems.
 
 Since 0.1.82 a script that builds JMRI and CATS panels finds three more pieces here. No command uses them, and drawings are unchanged.
 
@@ -292,6 +311,7 @@ Without `--bindings` the panel has no sensor or turnout bindings and no signals;
  "masts":    {"12C":  {"name": "Mast 12C", "template": "double", "pantype": "LAMP2"}}}
 ```
 
+- **signal_logic**, `"jmri"` (the default) or `"cats"`, as in the plan overrides; `schematic tables` writes it.
 - **switches**, by label, or `label/alias` for one of several switches with that number (a key that is not a whole label splits at its last `/`; labels compare as text): `block` names its OS block (or, for a double crossover, `corners` names a block for each leg A to D and `X` the middle, by default `OS <number>a` to `d` and `OS <number> X`, and `"corners": "one"` or a `block` makes it one OS block; see 0.1.31 and 0.1.41) (switches of one number given different blocks keep apart; switches given one block name share one block, and that name is never suffixed or shared with another block), `normal` picks the CATS normal leg (default B; for a single crossover half, its leg that is not the link to the other half), `label` replaces the number shown at its points (such as 23A and 23B for the two halves of a crossover), and `routes` gives each leg's IOSPECs (`ROUTECOMMAND`, `SELECTEDREPORT`, `NOTSELECTEDREPORT`). Double crossovers take a `block` or `corners`, not both.
 - **blocks**, by the panel's block name (after the switches' `block`s): `name` renames it, so a short track between two switches can join one of their OS blocks. Blocks end up as one only when the bindings name them all (a block keyed in `blocks` or named by a switch `block` keeps its own name); renaming onto a block the bindings do not mention stops the run, and each merge is reported; `station`, `discipline`, and the `occupied` and `unoccupied` IOSPECs.
 - **masts**, by the name in the signals layer, field or planned (virtual masts are not drawn): `name` is the SECSIGNAL text (the layout's mast name), `template` the physical signal template, `pantype` the panel lamp (default `LAMP` and the head count). Each mast goes on the block boundary nearest where it stands on its run, on the edge of the block it protects (the side its move is heading for), facing out of that block, on the right-hand side of the move.
