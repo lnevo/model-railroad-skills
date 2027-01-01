@@ -33,8 +33,8 @@ turnback joining two tracks of different names is two blocks, parted in the midd
 import math
 from collections import defaultdict
 
-from .core import (XOVER_ONE, SchematicError, crossover_halves, crossover_notes, dx_tracks, node_ref, through_leg,
-                   shown_name, xover_names)
+from .core import (XOVER_ONE, SchematicError, crossover_halves, crossover_notes, dx_tracks, node_ref, number_order,
+                   shown_name, through_leg, xover_names)
 from .layout import paths
 
 # The work is split by what it touches; this module keeps panel() and re-exports every name the one-file module had,
@@ -48,7 +48,7 @@ from .cats_labels import SPILL_RANKS, place_labels
 from .cats_fit import check_fit, faults, parse_fit, parse_size, parse_window, shown, summary
 from .cats_bind import (                                    # bindings file checks; blocks, routes and names
     DISCIPLINES, SIG_PANTYPES, IOSPEC_KEYS, ROUTE_TAGS, bind_blocks, bind_routes, check_bindings, check_io, label_of,
-    node_of, number_order, switch_bindings, check_xover_bindings, check_one_name_per_block)
+    node_of, switch_bindings, check_xover_bindings, check_one_name_per_block)
 from .cats_masts import (                                   # masts: binding, gantries, spot choice
     SIG_LOCATION, INK_CLEAR, POINT_ZONE, SPOT_COST, SPOT_PER_PX, GANTRY_SHIFT, GANTRY_SPAN, bind_masts, box_gap,
     gantry_look, lamp_way, mast_gap, mast_size, move_gap, move_of, place_mast, points_zones, shift_gaps, spot_costs)

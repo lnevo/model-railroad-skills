@@ -109,6 +109,12 @@ def switch_number(label):
     return m.group(1) if m else bare
 
 
+def number_order(label):
+    """The sort key that puts labels in the order of their numbers ("9" before "10")."""
+    digits = "".join(ch for ch in label if ch.isdigit())
+    return (int(digits) if digits else 0, label)
+
+
 def crossover_name(label):
     """How a single crossover is named (shown on a panel, listed in preferences) from either half's label: the
     number of halves lettered A and B, else the label the two halves share."""
