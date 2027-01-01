@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "model-railroad-skills",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Skills and read-only live tools for JMRI, stock JMRI MQTT, CATS and STS.",
   "author": {
     "name": "lnevo"

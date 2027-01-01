@@ -1,6 +1,6 @@
 ---
 name: cats-on-jmri
-description: Guides running CATS (Crandic Automated Traffic System) on top of JMRI, covering version checks, installation beside JMRI, the relationship between Designer and CATS, panel XML structure, how panel entries bind to JMRI sensors, turnouts, signal heads and masts, and what must not be done with JMRI tables during a CATS session. Use this skill when installing or launching CATS, when reading or debugging a CATS panel XML file, when track is missing from the dispatcher panel, when a device will not bind, or when deciding where JMRI tables may be edited and stored.
+description: Guides running CATS (Crandic Automated Traffic System) on top of JMRI, covering version checks, installation beside JMRI, the relationship between Designer and CATS, panel XML structure, how panel entries bind to JMRI sensors, turnouts, signal heads and masts, and what must not be done with JMRI tables during a CATS session. Use this skill when installing or launching CATS, when reading or debugging a CATS panel XML file, when track is missing from the dispatcher panel, when a device will not bind, when JMRI signal mast logic should set the aspects, when occupancy stops updating, or when deciding where JMRI tables may be edited and stored.
 ---
 
 # CATS on JMRI
@@ -156,6 +156,35 @@ An `IOSPEC` names a JMRI device and a state:
 - CATS likewise looks up a mast by the signal's name. If there is none, it creates a virtual or head-based mast and registers it. Unnamed signals get names starting with `Cats`.
 - Define heads and masts in JMRI first if you want CATS to use yours.
 
+### Who sets the aspect
+
+By default CATS works out each aspect and sets it on the mast. To let JMRI's Signal Mast Logic set it, put `HOLD_ONLY="true"` on the `ASPECTMAP` of the signal template:
+
+```xml
+<SIGNALTEMPLATE TEMPLATENAME="single" ...>
+  <ASPECTMAP HOLD_ONLY="true" ... />
+</SIGNALTEMPLATE>
+```
+
+- CATS then never sets an aspect on masts using that template. It sets Held when its own logic says stop, and clears Held otherwise.
+- JMRI must have working Signal Mast Logic for those masts, or nothing sets their aspects.
+- Pick one owner per mast. Without `HOLD_ONLY`, CATS and JMRI logic both set the same mast.
+- Without `HOLD_ONLY`, an aspect name the mast lacks logs `indication ... is not defined for mast ...` and the mast does not change.
+
+## Refresh Screen and Refresh Layout
+
+Both are in the Appearance menu, and they work in opposite directions.
+
+- Refresh Screen reads JMRI device states back into the panel. Use it when the panel looks wrong.
+- Refresh Layout sends commands. It commands every turnout that has a route command to the last alignment CATS holds, then asks JMRI to update its sensors. Points can move, so never use it to fix the display.
+
+## If occupancy stops updating
+
+CATS handles railroad events on one thread, named `RREventManager`. Nothing catches an error there, so one uncaught exception ends the thread. The window stays open, but later events are not processed.
+
+- Look in the log for an uncaught exception naming `RREventManager`.
+- Restart CATS. Refreshing does not restart the thread.
+
 ## JMRI tables during a CATS session
 
 Do this:
@@ -169,4 +198,4 @@ Why:
 - JMRI's store writes every head in the signal head manager, not only those you defined.
 - CATS's `HWSignalHead` and `SWSignalHead` store with class names under `cats.jmri.configurexml`, which exist only in `cats.jar`. The saved table file then depends on CATS.
 
-Checked against: CATS source (bitbucket.org/Kb0oys/cats) commit d63e7207a543928a2b38abce218b6103432f633f (CATS_VERSION 3.1.1, DESIGNER_VERSION 3.1), and JMRI source commit bd71f7f25b38e55107cc049b957385de97ad6951 (5.17.4-SNAPSHOT, partial checkout).
+Checked against: CATS source (bitbucket.org/Kb0oys/cats) commit e18ac2729877df4fd3a13b092796b86769af5f66 (CATS_VERSION 3.1.2b, DESIGNER_VERSION 3.1). The published source can trail the released zip, so compare versions first. Also checked against JMRI source commit bd71f7f25b38e55107cc049b957385de97ad6951 (5.17.4-SNAPSHOT, partial checkout).

@@ -124,4 +124,4 @@ The "not reachable" case kills the whole run:
 
 If Stage 1 fails after the delete steps, sections and transits are gone. Finish the fix and rerun, or reload `<panel>_backup.xml`.
 
-Checked against JMRI source at commit bd71f7f (2026-10-31).
+Checked against JMRI source at commit bd71f7f (2026-10-31). The package in release 5.16 is the same.

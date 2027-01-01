@@ -40,18 +40,18 @@ Skills are guidance. They tell the agent how the software behaves, but they don'
 
 ### `jmri-mqtt-layout`
 
-- **Can do:** explain stock connection settings, topics and payloads by device type, publish and subscribe direction, feedback modes, retained messages, signal masts, power, reporters and custom content parsers, plus traps confirmed in source.
+- **Can do:** explain stock connection settings, topics and payloads by device type, publish and subscribe direction, feedback modes, retained messages, the startup connection drop, signal masts, power, reporters and custom content parsers, plus traps confirmed in source.
 - **Can't do:** cover custom bridges, gateways, device firmware or custom topic schemes. Mosquitto is covered only where it affects JMRI.
 
 ### `cats-on-jmri`
 
-- **Can do:** cover version checks, installing beside JMRI, how Designer relates to CATS, panel XML structure, and how panels bind to JMRI devices. It helps debug missing track and devices that won't bind, and sets the rules for JMRI tables during a CATS session.
+- **Can do:** cover version checks, installing beside JMRI, how Designer relates to CATS, panel XML structure, how panels bind to JMRI devices, and who sets signal aspects. It helps debug missing track and devices that won't bind, and sets the rules for JMRI tables during a CATS session.
 - **Can't do:** give a supported JMRI range, because the source declares none, or decompile `cats.jar`. It can't import a Layout Editor panel as a track plan, or drive Designer or the CATS window, though it can guide edits to panel XML.
 
 ### `sts-docker`
 
 - **Can do:** cover compose services and profiles, environment settings, first-time database setup, web-app backups and restores, car photos and image upgrades, plus traps confirmed in source.
-- **Can't do:** cover any railroad's seed scripts, session tooling or helpers, or day-to-day operations in STS. It's checked against one fork of the Docker project, and fork-only features were left out.
+- **Can't do:** cover any railroad's seed scripts, session tooling or helpers, or day-to-day operations in STS. It's checked against one fork of the Docker project, and compared with upstream where they differ. The fork's session tooling is left out.
 
 ## Operations Pro (separate plugin)
 

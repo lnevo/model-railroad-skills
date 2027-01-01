@@ -191,4 +191,13 @@ Other limits:
 
 XML: `entryexitpairs` holds `layoutPanel` (with `name`), then `source` (with `type` and `item`), then `destination`. `type` is `signalMast`, `sensor` or `signalHead`. `uniqueid` is required on each `destination`.
 
-Checked against JMRI source at commit bd71f7f (2026-10-31).
+## Release 5.16 and later
+
+The code that runs signal mast logic and sets NX routes was reworked between release 5.16 and the commit below. The error messages above, Use ABS Signal Mode and pair validation are all in 5.16. What differs is mostly timing:
+
+- 5.16 sets an NX route in a separate thread. The later code sets it in steps on JMRI's layout thread.
+- 5.16 sends the source mast's aspect on every recheck. The later code skips an aspect the mast already shows, so a hardware mast gets fewer repeat commands.
+
+Read the source for your own release before you rely on timing.
+
+Checked against JMRI source at commit bd71f7f (2026-10-31), and compared with release 5.16 as described above.

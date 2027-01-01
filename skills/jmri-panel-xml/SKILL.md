@@ -87,6 +87,19 @@ A `tracksegment` names both ends:
 - Update both sides on every rewire. Load does not reconcile them. It looks up each stored name, and a name that finds nothing just stays unconnected.
 - Edge connectors also need `linkedpanel` and `linkpointid`, and the partner must name this point back.
 
+## Which way a turnout is normal
+
+`continuing` on a `layoutturnout` is the turnout state that sets the continuing route. On a plain turnout that is A to B. It is a JMRI state number, not a 1 or 2 choice:
+
+| `continuing` | Continuing route is set when the turnout is |
+|---|---|
+| `2` | Closed |
+| `4` | Thrown |
+
+- Write only `2` or `4`. `1` is Unknown and `8` is Inconsistent, so neither matches a real position.
+- If the attribute is missing, JMRI uses Closed.
+- Change it, not the leg names, when the panel shows a turnout's route reversed. Swapping legs also moves the mast and sensor slots.
+
 ## Attribute defaults on load
 
 If you omit these on a `tracksegment`, JMRI assumes:
@@ -174,4 +187,4 @@ Rules:
 - Zoom is not in the panel element. It is a per-window preference.
 - Treat coordinates as logic, not decoration. East and west mast slots are derived from them, and rotating or mirroring track can reverse which slot is correct. See jmri-sml-nx.
 
-Checked against JMRI source at commit bd71f7f (2026-10-31).
+Checked against JMRI source at commit bd71f7f (2026-10-31). The Layout Editor load and store code in release 5.16 is the same.

@@ -7,6 +7,22 @@ description: Guides running the Shipper-driven Traffic Simulator (STS) in Docker
 
 STS is a PHP app on Apache with a MariaDB database. The compose file defines one database service and two alternative web services.
 
+## Know which version you have
+
+Two versions are in use, and their compose files store data differently:
+
+| | Upstream | Fork |
+|---|---|---|
+| Repository | `aaron9589/sts-docker`, `master` | `lnevo/sts-docker`, branch `active` |
+| Database folder | **commented out** | mounted |
+| Backups folder | `~/sts-backups` | `../sts-docker-data/backups` |
+| Photos folder | not mounted | mounted for `web` only |
+| Sign-in and API tokens | none | yes |
+
+The prebuilt image is the upstream one. Read your own `docker-compose.yml` before you rely on a path below.
+
+**On upstream, mount the database before you enter any data.** Uncomment `volumes` under `db` and set the left side to a folder on your computer. Until you do, the database is in an unnamed Docker volume, and `docker compose down` followed by `up` starts with an empty one.
+
 ## Services and profiles
 
 | Service | Profile | Source |
@@ -25,7 +41,15 @@ docker compose --profile build up -d --build
 - Without a profile, only `db` starts.
 - The profile name is `prebuilt`, not `prebuild`.
 - Open `http://localhost:8980/sts/`, or whichever host port you mapped. Change the port on the left of `8980:80`.
-- Keep the app on a private network. The REST API under `sts/api/` has no authentication.
+- Keep the app on a private network. Upstream has no authentication on the web pages or the REST API under `sts/api/`. In the fork, reads and the older wagon routes are still open by default.
+
+## Sign-in on the fork
+
+- Changes through `/sts/api/v1/` need a token. Roles are `reader`, `operator`, `editor` and `admin`, and each includes the ones before it.
+- Restore, wipe and the other locked Database Maintenance pages ask you to sign in at `/sts/api_admin.php`.
+- The container makes a first admin token when none exists. Read it with `docker exec <web container> cat /var/lib/sts/bootstrap_admin.token`.
+- Tokens live in `/var/lib/sts`, not in the database. The `build` profile mounts that folder. Add the mount to `web_prebuilt` yourself if you run a fork image there.
+- Give each person or tool its own token with the lowest role that works, and keep token files out of Git.
 
 ## Environment
 
@@ -67,7 +91,7 @@ If provisioning fails, `start.sh` prints `MySQL command failed` and Apache start
 
 ## Where data lives
 
-Compose uses bind mounts, shown here relative to the compose file:
+The fork's compose file uses these bind mounts, relative to the compose file. For upstream, see the table at the top.
 
 | Data | Host path | Mounted on |
 |------|-----------|------------|
@@ -136,6 +160,7 @@ Know what moves:
 
 - `latest` on the prebuilt image is published only when a release is created. Commits publish branch and SHA tags, so pin one of those if you need a fixed image.
 - `mariadb:latest` also moves on `pull`. Pin a version if you do not want the database upgraded at the same time.
-- A local build depends on `archive.debian.org`, because the `php:8.0-apache-buster` base is end of life.
+- A local build uses PHP 8.4 on Debian bookworm. Do not go below the PHP version in the `Dockerfile`, which notes that it carries security fixes.
+- A checkout whose `Dockerfile` still says `php:8.0-apache-buster` is out of date. That base is end of life, so update the source before you build.
 
-Checked against: STS Docker project (fork of github.com/aaron9589/sts-docker), version 0.4.21, commit fa831c49871d12aef918ec64f3b55115bfdb5302. Fork-only session and workflow tooling is excluded.
+Checked against: STS Docker project (fork of github.com/aaron9589/sts-docker), version 0.4.21, commit f6e0fde on branch `active`, and upstream `master` commit f6ac9406. Backup and restore details were checked in the fork at commit fa831c4 and compared with upstream. Session and workflow tooling in the fork is excluded.
