@@ -75,7 +75,6 @@ import math
 from .core import SchematicError
 from .draw import band_key
 
-BAND_PREFS = ("le_shift", "le_longer_straights")
 ENTRY_KEYS = {"from", "to", "columns"}
 
 
